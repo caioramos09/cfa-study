@@ -7,18 +7,20 @@ const TARGET_WORDS = 1800;   // ~15-20 min de estudo ativo
 const TARGET_SLIDES = 12;
 const words = (s) => (s.match(/\S+/g) || []).length;
 
-export async function extract(file, onProgress = () => {}) {
+// maxPages: lê só as primeiras páginas do PDF (ex.: sumário de um livro).
+export async function extract(file, onProgress = () => {}, maxPages = Infinity) {
   const name = file.name.toLowerCase();
-  if (name.endsWith('.pdf')) return { kind: 'pdf', pages: await extractPdf(file, onProgress) };
+  if (name.endsWith('.pdf')) return { kind: 'pdf', pages: await extractPdf(file, onProgress, maxPages) };
   if (name.endsWith('.pptx')) return { kind: 'slides', pages: await extractPptx(file) };
   if (/\.(txt|md)$/.test(name)) return { kind: 'text', pages: splitText(await file.text()) };
   throw new Error('Formato não suportado. Use PDF, PPTX, TXT ou MD (para .ppt/.key, exporte como PDF).');
 }
 
-async function extractPdf(file, onProgress) {
+async function extractPdf(file, onProgress, maxPages = Infinity) {
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const pages = [];
-  for (let i = 1; i <= pdf.numPages; i++) {
+  const last = Math.min(pdf.numPages, maxPages);
+  for (let i = 1; i <= last; i++) {
     const page = await pdf.getPage(i);
     const tc = await page.getTextContent();
     let text = '';
@@ -28,7 +30,7 @@ async function extractPdf(file, onProgress) {
     }
     pages.push({ n: i, text: text.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').trim() });
     page.cleanup();
-    if (i % 5 === 0 || i === pdf.numPages) onProgress(i / pdf.numPages);
+    if (i % 5 === 0 || i === last) onProgress(i / last);
   }
   pdf.destroy();
   return stripRepeatedLines(pages);

@@ -1,5 +1,5 @@
 // Service worker: guarda o app para uso offline. Troque VERSION a cada publicação.
-const VERSION = 'estudos-v8';
+const VERSION = 'estudos-v9';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/fsrs.js', './js/ingest.js', './js/ai.js', './js/topics.js',

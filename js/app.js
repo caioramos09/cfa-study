@@ -995,6 +995,8 @@ async function importBackup(file) {
 // ---------- PROVA (criar / editar) ----------
 const topicsText = (e) => e.topics.map((t) => `${t.code} | ${t.name} | ${t.weight}`).join('\n');
 
+const SYL_PAGES = 40;
+
 // Uma matéria por linha: "CÓDIGO | Nome | Peso" (ou "Nome | Peso"; o código é gerado).
 function parseTopics(txt) {
   const out = [];
@@ -1038,15 +1040,32 @@ async function viewExam(id) {
   const aiStep = () => render(`
     ${header('Criar com IA')}
     <section class="card">
-      <label class="lbl">Edital, ementa ou conteúdo programático</label>
-      <textarea id="ex-syl" rows="12" placeholder="Cole aqui o texto do edital (matérias, número de questões, tempo de prova, banca…)"></textarea>
+      <label class="lbl">Edital, ementa ou sumário de um livro</label>
+      <label class="btn file">Enviar arquivo (PDF / PPTX / TXT)
+        <input type="file" id="ex-file" accept=".pdf,.pptx,.txt,.md,application/pdf" data-change="sylfile" hidden>
+      </label>
+      <p class="muted small">De um PDF, só as primeiras ${SYL_PAGES} páginas são lidas (onde fica o sumário de um livro). O texto aparece abaixo para você conferir.</p>
+      <textarea id="ex-syl" rows="12" placeholder="Ou cole aqui o texto: edital (matérias, nº de questões, tempo, banca) ou o sumário do livro (capítulos com páginas)"></textarea>
       <p class="muted small">Só este texto vai para a IA. Você revisa tudo antes de salvar.</p>
       <button class="btn primary" data-act="suggest">Sugerir com IA</button>
     </section>`, {
     back: pick,
+    sylfile: async (el) => {
+      const file = el.files[0];
+      if (!file) return;
+      const box = document.getElementById('ex-syl');
+      try {
+        box.value = 'Lendo arquivo…';
+        const { pages } = await extract(file, (p) => { box.value = `Lendo arquivo… ${Math.round(p * 100)}%`; }, SYL_PAGES);
+        const txt = pages.map((p) => p.text).join('\n\n').trim();
+        if (txt.length < 30) throw new Error('não encontrei texto (PDF escaneado?)');
+        box.value = txt.slice(0, 60000);
+        toast('Texto carregado. Confira e toque em "Sugerir com IA".');
+      } catch (e) { box.value = ''; toast('Erro ao ler o arquivo: ' + e.message, 5000); }
+    },
     suggest: async (el) => {
       const txt = document.getElementById('ex-syl').value.trim();
-      if (txt.length < 30) return toast('Cole o texto do edital primeiro.');
+      if (txt.length < 30) return toast('Envie um arquivo ou cole o texto primeiro.');
       el.disabled = true; el.textContent = 'Analisando…';
       try {
         const sp = await suggestExam(txt);

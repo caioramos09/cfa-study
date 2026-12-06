@@ -257,8 +257,9 @@ const SPEC_SCHEMA = {
 export async function suggestExam(syllabus) {
   const { text } = await call({
     max_tokens: 8000,
-    system: `You read an exam notice or syllabus (edital, ementa, syllabus) and propose a study plan configuration. Rules:
-- "name": the exam's short name (e.g. "OAB 1ª fase", "TRF 3ª Região — Analista").
+    system: `You read an exam notice or syllabus (edital, ementa, syllabus), or the table of contents of a book the learner wants to study, and propose a study plan configuration. Rules:
+- "name": the exam's short name (e.g. "OAB 1ª fase", "TRF 3ª Região — Analista"); for a book, its title.
+- If the text is a book's table of contents (it may come with cover, copyright and preface text around it; ignore those): "topics" are its chapters (or its parts, if there are more than about 15 chapters), weighted by page count when page numbers are given, otherwise equally; skip preface, index, bibliography and appendices; "format" = "mcq", "options" = 4, "secs_per_question" = 90; "style" = one sentence saying the questions should test understanding and application of the book's ideas.
 - "topics": the subjects (matérias) of the exam. "code": a short unique uppercase code (2-6 letters, no spaces). "name": the subject name in the notice's language. "weight": its share of the exam in percent (use the number of questions or points per subject when given; otherwise estimate). Weights must sum to about 100.
 - "format": "tf" if the exam uses true/false (certo/errado) items, otherwise "mcq". "options": number of alternatives per question (2-5; 2 for tf). "secs_per_question": total exam time divided by number of questions, rounded; 120 if unknown.
 - "lang": the language the exam is written in.

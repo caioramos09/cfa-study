@@ -222,7 +222,8 @@ function sse(text) {
   await page.screenshot({ path: path.join(OUT, '8-progress.png'), fullPage: true });
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('h1');
-  check(!!(await page.$('[data-act=errors]')), 'caderno de erros presente');
+  const nErr = await idb(async (all) => { const ex = (await all('exams'))[0]; return (await all('questions')).filter((q) => q.examId === ex.id && q.inErrorLog).length; });
+  check(!!(await page.$('[data-act=errors]')) === nErr > 0 && (nErr === 0 || (await page.textContent('[data-act=errors]')).length > 0), `caderno de erros coerente com o banco (${nErr} questões)`);
 
   const cfaBody = apiBodies.find((x) => x.body.output_config?.format);
   console.log('api url:', cfaBody.url, 'model:', cfaBody.body.model, 'fallbacks:', cfaBody.body.fallbacks, 'beta hdr:', cfaBody.headers['anthropic-beta'], 'browser hdr:', cfaBody.headers['anthropic-dangerous-direct-browser-access'], 'effort:', cfaBody.body.output_config.effort);
@@ -265,12 +266,16 @@ function sse(text) {
   await page.goto('http://localhost:8765/#/exam/new');
   await page.waitForSelector('[data-t=ai]');
   await page.click('[data-t=ai]');
+  await page.setInputFiles('#ex-file', path.join(OUT, 'sample.pdf'));
+  await page.waitForFunction(() => document.getElementById('ex-syl').value.includes('LEARNING MODULE'));
+  check((await page.inputValue('#ex-syl')).length > 1000, 'Criar com IA: upload de PDF preenche o texto para conferir');
   await page.fill('#ex-syl', 'Edital TRF: Direito Administrativo (60 itens), Direito Constitucional (40 itens). Itens certo/errado. Banca Cebraspe.');
   await page.click('[data-act=suggest]');
   await page.waitForSelector('#ex-name');
   check((await page.inputValue('#ex-name')) === 'TRF Analista' && (await page.inputValue('#ex-fmt')) === 'tf' && (await page.inputValue('#ex-topics')).startsWith('ADM | Direito Administrativo | 60'), 'IA sugere nome, matérias e formato para revisão');
   const specBody = apiBodies.filter((x) => x.body.output_config?.format).pop();
   check(specBody.body.messages[0].content.includes('Cebraspe') && specBody.body.output_config.effort === 'medium', 'edital enviado com structured output');
+  check(specBody.body.system.includes('table of contents of a book'), 'Criar com IA aceita sumário de livro');
   await page.fill('#ex-name', 'TRF Analista (revisado)');
   await page.click('[data-act=save]');
   await page.waitForSelector('[data-act=review]');

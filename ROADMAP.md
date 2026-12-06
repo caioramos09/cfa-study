@@ -76,7 +76,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 
 ### Fase 1.5: Qualquer prova, não só o CFA 🟢
 - 🟢 Cadastro de Provas: nome, matérias com pesos, formato (2 a 5 alternativas ou certo/errado), segundos por questão, idioma, data, blocos/dia e campo "estilo/banca/observações" que vai para a IA
-- 🟢 CFA Level I/II/III como modelos prontos; "Prova personalizada" do zero; "Criar com IA" (cola o edital, a IA sugere nome, matérias, pesos e formato, você revisa)
+- 🟢 CFA Level I/II/III como modelos prontos; "Prova personalizada" do zero; "Criar com IA" (envia ou cola o edital, ou o sumário de um livro; a IA sugere nome, matérias/capítulos, pesos e formato, você revisa)
 - 🟢 Prompt e schema da IA montados a partir da prova (CFA continua com o prompt original, idêntico)
 - 🟢 Várias provas em paralelo: seletor no topo de Hoje e em Ajustes; Biblioteca, Hoje, Simulado e Progresso filtram pela prova ativa; revisão "só esta prova" (padrão) ou "todas"
 - 🟢 Migração automática: dados antigos viram a prova "CFA Level <nível>" com as configurações anteriores (inclusive backups antigos importados)
@@ -134,6 +134,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Provas CFA II/III já criadas | Continuam como estavam (múltipla escolha). Os modelos novos já vêm com item set / dissertativa; para mudar uma prova existente, edite o formato |
 | Lembrete | O iOS só entrega notificação de PWA por Web Push, que exige servidor. Pela diretriz (sem backend), o lembrete é um evento recorrente no Calendário (.ics, horário local, alerta na hora) |
 | Texto de exemplo | Escrito para o app (não é cópia do currículo oficial), em `exemplos/`. O botão só aparece em provas CFA |
+| Arquivo no "Criar com IA" | De PDFs, lê só as 40 primeiras páginas (onde fica o sumário de um livro) e mostra o texto para conferir antes de enviar à IA |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -181,3 +182,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Lembrete diário via Calendário (.ics). Fase 3 concluída. |
 | 06/12/2026 | Fase 4 avaliada e documentada (não executada: exige backend/custo). Roadmap com o que testar no iPhone. |
 | 06/12/2026 | Biblioteca: colar texto + texto de exemplo do CFA Level II para testar sem material. |
+| 06/12/2026 | "Criar com IA" aceita arquivo (PDF/PPTX/TXT) e sumário de livro (capítulos viram matérias, peso pelas páginas). |
