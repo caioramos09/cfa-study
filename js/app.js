@@ -81,6 +81,9 @@ const pickExam = (el) => { if (el.value === '__new') return go('#/exam/new'); se
 const queue = {
   running: false,
   current: null,
+  pct: 0,   // progresso estimado do bloco atual (0-1)
+  done: 0,  // blocos terminados nesta rodada
+  total: 0, // blocos nesta rodada (terminados + na fila)
   listeners: new Set(),
   notify() { this.listeners.forEach((f) => f()); },
   async add(blockIds) {
@@ -94,6 +97,7 @@ const queue = {
     if (this.running) return;
     if (!settings.get().apiKey) { toast('Configure a chave da API em Ajustes para gerar o conteúdo.'); return; }
     this.running = true;
+    this.done = 0;
     let lock = null;
     try { lock = await navigator.wakeLock?.request('screen'); } catch { /* sem wake lock */ }
     try {
@@ -101,18 +105,23 @@ const queue = {
         const next = (await db.byIndex('blocks', 'status', 'queued')).sort((a, b) => a.createdAt - b.createdAt || a.order - b.order)[0];
         if (!next) break;
         this.current = next.id;
+        this.pct = 0;
+        this.total = this.done + (await db.byIndex('blocks', 'status', 'queued')).length;
         next.status = 'generating';
         await db.put('blocks', next);
         this.notify();
         try {
-          const { data } = await generateBlock(next, examsById[next.examId] || (await db.get('exams', next.examId)) || exam);
+          const { data } = await generateBlock(next, examsById[next.examId] || (await db.get('exams', next.examId)) || exam, (p) => { this.pct = p; paintProgress(); });
           await saveGenerated(next, data);
+          this.pct = 1;
         } catch (e) {
           next.status = 'error';
           next.error = e.message;
           if (await db.get('blocks', next.id)) await db.put('blocks', next); // pode ter sido excluído durante a geração
+          this.done--; // não conta como terminado
           if (/chave|Configure|Limite|conexão/i.test(e.message)) { toast(e.message, 5000); break; }
         }
+        this.done++;
         this.notify();
       }
     } finally {
@@ -123,6 +132,22 @@ const queue = {
     }
   },
 };
+
+// Barra de progresso da geração: atualiza só os elementos da barra (sem redesenhar a tela).
+const genStatusText = () => `⚙️ Gerando bloco ${Math.min(queue.done + 1, Math.max(queue.total, 1))} de ${Math.max(queue.total, 1)} · ${queue.pct ? `${Math.round(queue.pct * 100)}%` : 'preparando (a IA está lendo o material)…'}`;
+const genCard = () => (queue.running ? `<section class="card" id="gen-card"><p class="small" id="gen-status">${genStatusText()}</p>
+  <div class="bar"><i id="gen-bar" style="width:${Math.round(queue.pct * 100)}%"></i></div>
+  <p class="muted small">Mantenha o app aberto e a tela ligada. Se sair, a geração continua quando você voltar.</p></section>` : '');
+let paintT = 0;
+function paintProgress() {
+  const now = Date.now();
+  if (now - paintT < 200) return; // no máximo ~5 atualizações por segundo
+  paintT = now;
+  const w = `${Math.round(queue.pct * 100)}%`;
+  const st = document.getElementById('gen-status'); if (st) st.textContent = genStatusText();
+  const bar = document.getElementById('gen-bar'); if (bar) bar.style.width = w;
+  document.querySelectorAll(`[data-prog="${queue.current}"]`).forEach((el) => { el.style.width = w; });
+}
 
 async function saveGenerated(block, data) {
   if (!(await db.get('blocks', block.id))) return; // material excluído enquanto gerava: não recria bloco nem cards
@@ -273,7 +298,7 @@ async function viewToday() {
       <button class="btn small" data-act="backup">Fazer backup agora</button></section>` : ''}
     ${errors ? `<section class="card"><div class="row"><h2>Caderno de erros</h2><span class="big">${errors}</span></div>
       <button class="btn" data-act="errors">Refazer questões erradas</button></section>` : ''}
-    ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto e a tela ligada.</p></section>` : ''}
+    ${genCard()}
   `, {
     lib: () => { libMode = ''; go('#/library'); },
     libai: () => { libMode = 'ai'; go('#/library'); },
@@ -290,7 +315,7 @@ function blockRow(b) { // b.why: motivo da sugestão (só na tela Hoje)
   const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
   return `<button class="item" data-act="open" data-id="${b.id}">
     <span class="ico">${b.studiedAt ? '✅' : icon}</span>
-    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${srcLabel(b)} · ~${Math.max(10, Math.round(b.words / 120))} min</span>${b.why ? `<br><span class="why small">💡 ${esc(b.why)}</span>` : ''}</span>
+    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${srcLabel(b)} · ~${Math.max(10, Math.round(b.words / 120))} min</span>${b.why ? `<br><span class="why small">💡 ${esc(b.why)}</span>` : ''}${b.status === 'generating' ? `<span class="bar thin"><i data-prog="${b.id}" style="width:${queue.current === b.id ? Math.round(queue.pct * 100) : 0}%"></i></span>` : ''}</span>
     <span class="chev">›</span></button>`;
 }
 
@@ -324,6 +349,7 @@ async function viewLibrary() {
   const pendingAll = blocks.filter((b) => b.status === 'raw' || b.status === 'error').length;
   render(`
     <header class="top"><h1>Biblioteca</h1><span class="chip">${esc(exam.name)}</span></header>
+    ${genCard()}
     <section class="card">
       <h2>Adicionar conteúdo</h2>
       <label class="lbl">1. Matéria</label>
@@ -369,7 +395,9 @@ async function viewLibrary() {
       const text = document.getElementById('paste-text').value.trim();
       const name = document.getElementById('paste-name').value.trim() || `Texto colado ${new Date().toLocaleDateString('pt-BR')}`;
       if (text.split(/\s+/).length < 50) return toast('Cole um texto um pouco maior (pelo menos ~50 palavras).');
-      handleUpload([new File([text], name.replace(/[\\/]/g, '-') + '.txt', { type: 'text/plain' })], document.getElementById('up-topic').value);
+      const topic = document.getElementById('up-topic').value;
+      libMode = ''; // fecha o painel: o progresso aparece no topo
+      handleUpload([new File([text], name.replace(/[\\/]/g, '-') + '.txt', { type: 'text/plain' })], topic);
     },
     nosource: async (el) => {
       if (!settings.get().apiKey) return toast('Configure a chave da API em Ajustes.');
@@ -390,6 +418,7 @@ async function viewLibrary() {
         }));
         await db.put('docs', doc);
         await db.putMany('blocks', blocks);
+        libMode = '';
         if (confirm(`${blocks.length} bloco(s) planejados para "${name}". Gerar o conteúdo agora? (usa a API do Claude)`)) await queue.add(blocks.map((b) => b.id));
         viewLibrary();
       } catch (e) { toast(e.message, 5000); el.disabled = false; el.textContent = 'Planejar com IA'; }
@@ -473,7 +502,8 @@ async function viewBlock(id) {
       <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
       <section class="card">
         ${b.status === 'error' ? `<p class="warn">⚠️ ${esc(b.error)}</p>` : ''}
-        ${b.status === 'queued' || b.status === 'generating' ? '<p>⚙️ Na fila de geração… mantenha o app aberto.</p>' : `<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
+        ${b.status === 'generating' ? `<p id="gen-status" class="small">${genStatusText()}</p><div class="bar"><i id="gen-bar" style="width:${Math.round(queue.pct * 100)}%"></i></div><p class="muted small">Mantenha o app aberto e a tela ligada.</p>`
+          : b.status === 'queued' ? '<p>⏳ Na fila de geração… mantenha o app aberto.</p>' : `<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
         <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
       </section>
       ${editorSection(ed)}

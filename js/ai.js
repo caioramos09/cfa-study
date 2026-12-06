@@ -167,6 +167,9 @@ function friendlyError(e) {
   return e.message || String(e);
 }
 
+// Progresso: avisa quantos caracteres da resposta já chegaram (streaming).
+const watch = (stream, onText) => { if (onText) stream.on('text', (_, snapshot) => onText(snapshot.length)); return stream; };
+
 async function call(params) {
   const s = settings.get();
   if (!s.apiKey) throw new Error('Configure sua chave da API em Ajustes.');
@@ -176,10 +179,10 @@ async function call(params) {
   try {
     let msg;
     if (model.startsWith('claude-haiku')) {
-      msg = await c.messages.stream(body).finalMessage();
+      msg = await watch(c.messages.stream(body), params.onText).finalMessage();
     } else {
       // Se o modelo principal recusar, a API refaz a requisição num modelo alternativo.
-      msg = await c.beta.messages.stream({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage();
+      msg = await watch(c.beta.messages.stream({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }), params.onText).finalMessage();
     }
     if (msg.stop_reason === 'refusal') throw new Error('O modelo recusou processar este trecho.');
     if (msg.stop_reason === 'max_tokens') throw new Error('Resposta cortada por tamanho. Tente de novo.');
@@ -193,7 +196,10 @@ async function call(params) {
 // Bloco "sem material": a IA escreve a partir do conhecimento consagrado do assunto (sem texto-fonte).
 const NO_SOURCE = `There is no source document for this block. Write the study unit from well-established, mainstream knowledge of the subject, at the depth of a good university course. Prefer consensus views; when a point is debated, say so and name the tradition or author behind each view. Do not invent quotations, page numbers, dates or bibliographic details: if unsure, state the idea without attributing it to a specific passage.`;
 
-export async function generateBlock(block, exam) {
+// Tamanho típico da resposta de um bloco (caracteres de JSON), para estimar o progresso.
+const EXPECTED_CHARS = { mcq: 14000, tf: 12000, itemset: 18000, essay: 17000 };
+
+export async function generateBlock(block, exam, onProgress) {
   const user = block.kind === 'ai'
     ? `${exam.name} — topic: ${topicName(exam, block.topic)}.
 Study unit: "${block.title.replace(/^\d+\.\s*/, '')}".
@@ -215,6 +221,7 @@ ${langInstruction(exam)}`;
     system: systemFor(exam),
     messages: [{ role: 'user', content: user }],
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: schemaFor(exam) } },
+    onText: onProgress && ((n) => onProgress(Math.min(0.97, n / (EXPECTED_CHARS[exam.format] || 14000)))),
   });
   const data = JSON.parse(text);
   const okMcq = (q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length;

@@ -45,7 +45,7 @@ function sse(text) {
   const ev = (t, d) => `event: ${t}\ndata: ${JSON.stringify(d)}\n\n`;
   return ev('message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 1 } } })
     + ev('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
-    + ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })
+    + [0, 1, 2, 3, 4].map((k) => ev('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(Math.floor(k * text.length / 5), Math.floor((k + 1) * text.length / 5)) } })).join('')
     + ev('content_block_stop', { type: 'content_block_stop', index: 0 })
     + ev('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 100 } })
     + ev('message_stop', { type: 'message_stop' });
@@ -499,6 +499,8 @@ function sse(text) {
   await p2.fill('#paste-text', 'Texto de teste para excluir durante a geração. '.repeat(40));
   await p2.click('[data-act=paste]');
   await p2.waitForFunction(() => [...document.querySelectorAll('.ico')].some((e) => /⚙️|⏳/.test(e.textContent)));
+  check((await p2.textContent('#gen-status')).includes('Gerando bloco 1 de 1') && !!(await p2.$('.bar.thin i[data-prog]')), 'barra de progresso da geração (cartão + barra no bloco)');
+  await p2.screenshot({ path: path.join(OUT, '13-progress.png') });
   await p2.locator('section', { hasText: 'Para excluir' }).locator('[data-act=deldoc]').click();
   await p2.waitForTimeout(4000);
   const orphans = await p2.evaluate(async () => {
@@ -510,6 +512,13 @@ function sse(text) {
   });
   check(orphans.blocks === 0 && orphans.cards === 0 && orphans.named === 0, `excluir durante a geração não deixa bloco/cards órfãos (${JSON.stringify(orphans)})`);
   slow = false;
+  const steps = await p2.evaluate(async () => {
+    const ai = await import('./js/ai.js'); const t = await import('./js/topics.js');
+    const seen = [];
+    await ai.generateBlock({ title: 'x', text: 'Texto. '.repeat(50), topic: 'QM', kind: 'text', docName: 'd', pageFrom: 1, pageTo: 1 }, t.cfaExam('I'), (p) => seen.push(p));
+    return seen;
+  });
+  check(steps.length >= 4 && steps.every((v, i) => i === 0 || v >= steps[i - 1]) && steps.at(-1) <= 0.97, `progresso sobe conforme a resposta chega (${steps.map((v) => Math.round(v * 100) + '%').join(' → ')})`);
 
   const sw = await page.evaluate(async () => {
     const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);
