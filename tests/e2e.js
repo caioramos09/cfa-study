@@ -328,6 +328,20 @@ function sse(text) {
   await page.waitForSelector('.stats');
   check((await page.textContent('main')).includes('Quantitative Methods') && !(await page.textContent('main')).includes('Direito'), 'Progresso filtra pela prova ativa');
 
+  // ---- 5b. Lembrete diário (.ics) ----
+  await page.click('#nav a[data-tab=settings]');
+  await page.waitForSelector('#rm-time');
+  await page.fill('#rm-time', '07:30');
+  const [icsDl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=ics]')]);
+  const icsPath = path.join(OUT, 'lembrete.ics'); await icsDl.saveAs(icsPath);
+  const ics = fs.readFileSync(icsPath, 'utf8');
+  check(icsDl.suggestedFilename() === 'lembrete-estudos.ics' && /DTSTART:\d{8}T073000\r\n/.test(ics) && ics.includes('RRULE:FREQ=DAILY\r\n') && ics.includes('BEGIN:VALARM') && ics.trim().endsWith('END:VCALENDAR'), 'lembrete .ics diário às 07:30 com alerta');
+  await page.goto('http://localhost:8765/#/');
+  await page.waitForSelector('h1');
+  await page.click('#nav a[data-tab=settings]');
+  await page.waitForSelector('#rm-time');
+  check((await page.inputValue('#rm-time')) === '07:30', 'horário do lembrete lembrado');
+
   // ---- 6. Backup: exportar (v2) e importar v1 e v2 ----
   await page.click('#nav a[data-tab=settings]');
   await page.waitForSelector('[data-act=export]');

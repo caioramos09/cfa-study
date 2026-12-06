@@ -866,6 +866,13 @@ async function viewSettings() {
       <label class="btn file">Importar<input type="file" accept=".json,application/json" data-change="import" hidden></label></div>
       <button class="btn small danger" data-act="wipe">Apagar tudo</button>
     </section>
+    <section class="card">
+      <h2>Lembrete diário</h2>
+      <label class="lbl">Horário</label>
+      <input id="rm-time" type="time" value="${esc(s.reminderTime || '20:00')}">
+      <button class="btn" data-act="ics">Adicionar lembrete ao calendário</button>
+      <p class="muted small">Cria um evento diário no Calendário do iPhone, com alerta no horário escolhido. Notificação do próprio app exigiria um servidor (ver Fase 4 no roadmap).</p>
+    </section>
     <section class="card"><h2>Instalar no iPhone</h2><p class="small">No Safari: botão Compartilhar → <b>Adicionar à Tela de Início</b>. Assim o app abre em tela cheia, funciona offline e o iOS não apaga seus dados.</p></section>
   `, {
     save: () => {
@@ -884,6 +891,11 @@ async function viewSettings() {
     pickexam: pickExam,
     editexam: () => go('#/exam/' + exam.id),
     newexam: () => go('#/exam/new'),
+    ics: () => {
+      const t = document.getElementById('rm-time').value || '20:00';
+      settings.set({ reminderTime: t });
+      reminderIcs(t);
+    },
     export: exportBackup,
     import: (el) => importBackup(el.files[0]),
     wipe: async () => {
@@ -893,6 +905,29 @@ async function viewSettings() {
       go('#/');
     },
   });
+}
+
+// Lembrete: arquivo .ics com evento diário recorrente (o iOS só notifica PWA via Web Push, que exige servidor).
+function reminderIcs(hhmm) {
+  const [h, m] = hhmm.split(':').map((x) => String(+x || 0).padStart(2, '0'));
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const url = location.origin + location.pathname;
+  const ics = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Estudos//Lembrete//PT', 'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT', `UID:estudos-lembrete-${Date.now()}@estudos`, `DTSTAMP:${stamp}`,
+    `DTSTART:${ymd}T${h}${m}00`, 'DURATION:PT15M', 'RRULE:FREQ=DAILY',
+    'SUMMARY:Estudar: revisões do dia', `DESCRIPTION:Abra o app Estudos: ${url}`, `URL:${url}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Hora de estudar', 'TRIGGER:PT0M', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR', '',
+  ].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  a.download = 'lembrete-estudos.ics';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`Lembrete diário às ${h}:${m}: abra o arquivo e toque em "Adicionar".`, 5000);
 }
 
 async function exportBackup() {
