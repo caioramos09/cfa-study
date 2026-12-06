@@ -1,7 +1,7 @@
 # Estudos (começando pelo CFA): Roadmap
 
 > Status: 🟢 concluído · 🟡 em andamento · ⚪ não iniciado
-> Última atualização: 06/12/2026 (Fase 1.5: qualquer prova)
+> Última atualização: 06/12/2026 (Fases 1.5, 2 e 3 concluídas; Fase 4 documentada)
 
 ---
 
@@ -9,7 +9,7 @@
 
 Você sobe PDFs ou slides do CFA e o app:
 1. **Divide** o conteúdo em blocos de estudo de 15 a 20 min.
-2. **Transforma** cada bloco numa micro-aula, com flashcards e questões no estilo CFA (3 alternativas, A/B/C).
+2. **Transforma** cada bloco numa micro-aula, com flashcards e questões no formato da prova (CFA: 3 alternativas; também certo/errado, item set e dissertativa).
 3. **Agenda as revisões** no momento ideal pra cada card não ser esquecido (FSRS).
 4. **Prioriza** pelos pesos do exame e pelas suas áreas mais fracas, até a data da prova.
 
@@ -27,7 +27,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 | **Repetição espaçada (FSRS)** | Algoritmo mais recente, superior ao SM-2/Anki clássico | Revisões diárias com 4 notas (Errei/Difícil/Bom/Fácil) |
 | **Intercalação** | Interleaving melhora a discriminação entre tópicos | A revisão diária mistura as matérias |
 | **Elaboração e autoexplicação** | Dunlosky et al. (2013) | Prompts de "por quê?" e explicações nas questões |
-| **Simulado cronometrado** | Prática no formato real | ~90 s por questão (ritmo do Level I) |
+| **Simulado cronometrado** | Prática no formato real | Tempo por questão definido em cada prova (CFA: ~90 s) |
 | **Caderno de erros** | Metacognição | Questões erradas ficam salvas para revisar |
 
 ---
@@ -97,9 +97,14 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Lembrete diário via Calendário: botão em Ajustes gera um .ics com evento diário recorrente e alerta no horário escolhido (notificação push de verdade fica na Fase 4, porque exige servidor)
 - 🟢 Formatos extras por prova: item set (caso-base + 3 a 6 questões, padrão do CFA Level II) e dissertativa corrigida pela IA com resposta-modelo e rubrica (padrão do CFA Level III)
 
-### Fase 4: Opcional / futuro ⚪
-- ⚪ Sincronização entre aparelhos (exige backend, que tem custo e complexidade)
-- ⚪ OCR para PDFs escaneados
+### Fase 4: Opcional / futuro ⚪ (não executada: depende de decisão sua)
+Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item exigiria:
+
+| Item | O que exige | Custo aproximado | Trade-off |
+|---|---|---|---|
+| Sincronização entre aparelhos | Um backend com banco e login (ex.: Supabase, Firebase ou Cloudflare D1/Workers) e lógica de mesclagem quando os dois aparelhos mudam o mesmo card | US$ 0 no plano grátis para 1 pessoa; ~US$ 5-25/mês se passar dos limites | ✅ iPhone + iPad/computador em dia · ❌ Conta, senha, dados saem do aparelho, mais código para manter. **Alternativa já existente:** backup manual (exportar no iCloud Drive e importar no outro aparelho) |
+| Notificação push de verdade | Servidor que guarda a "inscrição" Web Push do aparelho e dispara no horário (ex.: Cloudflare Worker com agendamento + chaves VAPID). No iOS só funciona com o app na Tela de Início (iOS 16.4+) | US$ 0 no plano grátis do Cloudflare | ✅ Lembrete com o nº de revisões do dia · ❌ Servidor e chaves para manter. **Hoje:** evento recorrente no Calendário (.ics), sem servidor |
+| OCR para PDFs escaneados | (a) Mandar as páginas como imagem para o Claude (visão), que extrai o texto; ou (b) Tesseract.js no aparelho, sem servidor | (a) ~US$ 0,01-0,03 por página com Sonnet (um livro de 300 páginas: ~US$ 3-9); (b) grátis | (a) ✅ Ótima qualidade, inclusive tabelas e fórmulas · ❌ Custo por página e envio das imagens · (b) ✅ Grátis e offline · ❌ ~10 MB a mais no app, lento no iPhone, erra mais em fórmulas |
 
 ---
 
@@ -130,13 +135,25 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
-Teste automatizado (`tests/e2e.js`) num iPhone 13 simulado (Chromium), com a IA simulada (sem gastar API):
-- Migração: banco da versão 1 com dados e configurações (Level II) → prova "CFA Level II" com data, blocos/dia e idioma antigos; todos os registros ganham a prova.
-- Fluxo CFA completo: upload de PDF → blocos → geração → pré-teste → aula → recordação → quiz → revisão FSRS → simulado (90 s/questão) → caderno de erros → progresso. Prompt de sistema do CFA conferido como idêntico ao anterior; modelo, fallbacks, beta e effort mantidos.
-- Prova personalizada com 4 alternativas (prompt, schema, idioma, estilo e tempo do simulado próprios); prova certo/errado criada com "Criar com IA"; troca de prova ativa; revisão "só esta prova" × "todas"; filtros da Biblioteca e do Progresso; texto da IA com HTML exibido escapado.
-- Backup: exportar (v2, com provas, sem a chave), importar backup v1 (vira "CFA Level I") e reimportar o v2. Instalação nova abre a escolha da prova. Zero erros no console.
+Teste automatizado (`tests/e2e.js`) num iPhone 13 simulado (Chromium), com a IA simulada (sem gastar API). Rodado a cada item publicado; última execução: tudo passou, zero erros no console.
+- **Migração:** banco da versão 1 com dados e configurações (Level II) → prova "CFA Level II" com data, blocos/dia e idioma antigos; todos os registros ganham a prova.
+- **Fluxo CFA:** upload de PDF → blocos → geração → pré-teste → aula → recordação → quiz → revisão FSRS → simulado (90 s/questão) → caderno de erros → progresso. Modelo, fallbacks, beta e effort mantidos. Prompts do CFA Level I, das provas genéricas e de certo/errado conferidos como iguais aos anteriores (exceto o pedido de LaTeX nas fórmulas).
+- **Provas:** personalizada com 4 alternativas; certo/errado criada com "Criar com IA"; troca de prova ativa; revisão "só esta prova" × "todas"; filtros da Biblioteca e do Progresso.
+- **Fase 2:** motivo da sugestão em Hoje ("Matéria fraca: acerto 50%").
+- **Fase 3:** editar e excluir card, excluir questão; fórmula LaTeX renderizada pelo KaTeX e fórmula inválida em texto puro; item set com caso-base (CFA II); dissertativa (CFA III) com rascunho preservado, resposta-modelo sem IA e correção pela IA com nota por critério; dissertativas fora do simulado; lembrete .ics diário com alerta.
+- **Segurança e dados:** texto da IA e do usuário com HTML exibido escapado; backup v2 (com provas, sem a chave), importação de backup v1 e v2; service worker instala com o KaTeX no cache (offline); instalação nova abre a escolha da prova.
 
-**Ainda não validado:** chamada real à API do Claude (inclusive a qualidade da sugestão de matérias/pesos a partir de um edital real), o Safari real do iPhone e a atualização do app já instalado (troca do service worker para `estudos-v2`).
+**Ainda não validado:** chamadas reais à API do Claude (qualidade das questões, dos item sets, da correção das dissertativas e da sugestão de matérias a partir de um edital real), o Safari real do iPhone (abrir o .ics no Calendário, fontes do KaTeX) e a atualização do app já instalado (troca do service worker).
+
+## Para o usuário testar (no iPhone)
+1. **Atualização:** abra o app instalado. Se não aparecer o seletor de prova no topo de Hoje, feche e abra de novo (o service worker novo precisa de um ciclo). Confira se seus materiais e revisões continuam lá.
+2. **Prova ativa:** troque de prova no topo de Hoje e veja Biblioteca, Simulado e Progresso mudarem. Em Ajustes → Prova ativa → "Editar prova", confira matérias, data e formato.
+3. **Criar com IA:** em "Nova prova" → "Criar com IA", cole um edital real e revise o que a IA sugerir (gasta poucos centavos).
+4. **Gerar um bloco** com a sua chave e conferir: fórmulas desenhadas (não em texto), e as questões no formato da prova.
+5. **Item set / dissertativa:** crie uma prova a partir do modelo CFA Level II ou III (ou edite o formato da sua) e gere um bloco. Na dissertativa, escreva uma resposta e toque em "Corrigir com IA".
+6. **Lembrete:** Ajustes → Lembrete diário → escolha o horário → "Adicionar lembrete ao calendário". Deve abrir o Calendário com a opção de adicionar. Se abrir só uma tela de download, toque no arquivo e escolha Calendário.
+7. **Editar cards:** dentro de um bloco estudado, abra "Cards" e "Questões" e teste editar/excluir.
+8. **Backup:** exporte um backup e guarde no iCloud Drive.
 
 ---
 
@@ -160,3 +177,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Fórmulas renderizadas com KaTeX (offline), com texto puro de reserva. |
 | 06/12/2026 | Novos formatos de questão por prova: item set (CFA II) e dissertativa corrigida pela IA (CFA III). |
 | 06/12/2026 | Lembrete diário via Calendário (.ics). Fase 3 concluída. |
+| 06/12/2026 | Fase 4 avaliada e documentada (não executada: exige backend/custo). Roadmap com o que testar no iPhone. |
