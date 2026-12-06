@@ -66,7 +66,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Upload de PDF, PPTX ou TXT, com escolha da matéria do CFA
 - 🟢 Divisão automática em blocos (respeitando quebras de seção, removendo cabeçalhos e rodapés repetidos)
 - 🟢 Geração por IA: micro-aula, conceitos-chave, fórmulas, pegadinhas, flashcards, questões A/B/C
-- 🟢 Fluxo do bloco: pré-teste → micro-aula → recordação livre → quiz
+- 🟢 Fluxo do bloco: introdução → pré-teste → micro-aula → recordação livre → relembre → quiz
 - 🟢 Revisão diária com FSRS (intercalada)
 - 🟢 Tela **Hoje**: revisões pendentes + blocos novos do dia
 - 🟢 Configurações: chave da API, modelo, idioma, data da prova
@@ -138,6 +138,8 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Arquivo no "Criar com IA" | De PDFs, lê só as 40 primeiras páginas (onde fica o sumário de um livro) e mostra o texto para conferir antes de enviar à IA |
 | Gerar sem material | A IA primeiro planeja os blocos (título + escopo, 1/3/5/8) e depois gera cada um com o mesmo prompt da prova, trocando o texto-fonte por uma instrução: visões consagradas, citar a tradição/autor quando houver debate, não inventar citações nem referências. O bloco mostra o aviso "gerado sem material" |
 | Biblioteca (UX) | "Adicionar conteúdo" em 2 passos: matéria + três cartões grandes (Enviar arquivo, Colar texto, Gerar com IA). Hoje, com a prova vazia, mostra os dois caminhos. Enviar um arquivo que parece sumário pede confirmação e sugere "Gerar com IA" |
+| Mini-aula antes das questões | A IA gera uma introdução curta (contexto e motivação, sem entregar as respostas) mostrada antes do pré-teste, com os objetivos do bloco; antes do quiz, um "relembre" com 3 pontos do essencial. Blocos antigos mostram só os objetivos |
+| Erro de conexão | A mensagem mostra o detalhe técnico. Blocos interrompidos por conexão são gerados de novo sozinhos quando o app volta para a tela ou a internet volta (até 3 vezes) |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -188,3 +190,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | "Criar com IA" aceita arquivo (PDF/PPTX/TXT) e sumário de livro (capítulos viram matérias, peso pelas páginas). |
 | 06/12/2026 | Gerar sem material: a IA planeja e escreve blocos de uma matéria a partir do conhecimento geral do assunto. |
 | 06/12/2026 | UX da Biblioteca: três opções claras (arquivo, colar, IA), próximo passo na tela Hoje e aviso ao enviar um sumário. |
+| 06/12/2026 | Introdução (mini-aula) antes do pré-teste e "relembre" antes do quiz. Erro de conexão com detalhe e nova tentativa automática. API conferida num Chromium real (CORS ok, chave falsa → 401). |

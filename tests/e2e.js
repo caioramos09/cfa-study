@@ -17,7 +17,7 @@ const fails = [];
 const check = (ok, msg) => { console.log((ok ? '✔ ' : '✘ ') + msg); if (!ok) fails.push(msg); };
 
 const mkGen = (n) => ({
-  title: 'Time Value of Money', los: ['calculate the present value of a cash flow'],
+  title: 'Time Value of Money', intro: 'O valor do dinheiro no tempo liga fluxos de caixa de datas diferentes.', los: ['calculate the present value of a cash flow'],
   summary: ['PV = FV/(1+r)^n', 'Higher rates lower PV'], key_concepts: [{ term: 'Discount rate', explanation: 'Rate used to discount.' }],
   formulas: [{ name: 'PV', formula: 'PV = FV / (1 + r)^N', latex: 'PV = \\frac{FV}{(1 + r)^N}', variables: 'r = rate, N = periods' }, { name: 'Quebrada', formula: 'X = (a', latex: '\\frac{', variables: '' }],
   exam_traps: ['Mixing annual and periodic rates'], mnemonic: 'Money today > money tomorrow', recall_prompt: 'Explain why PV falls when r rises.',
@@ -130,6 +130,7 @@ function sse(text) {
     await page.waitForSelector('.steps');
     await page.screenshot({ path: path.join(OUT, `${label}-pretest.png`), fullPage: true });
     const opts = await page.locator('.q').nth(0).locator('.opt').allTextContents();
+    if (label === '3-cfa') check((await page.textContent('.intro')).includes('O valor do dinheiro no tempo liga') && (await page.textContent('.intro')).includes('Neste bloco você vai'), 'introdução (mini-aula) antes do pré-teste');
     if (label === '3-cfa') check((await page.$$('.q .vignette')).length === 2 && !(await page.$('.vignette .src b')), 'CFA Level II: item set com caso-base (escapado) acima das questões');
     await page.locator('.q').nth(0).locator('.opt').nth(0).click();
     await page.locator('.q').nth(1).locator('.opt').nth(1).click();
@@ -144,6 +145,7 @@ function sse(text) {
     await page.click('[data-act=next]');
     await page.locator('.q').nth(0).locator('.opt').nth(1).click();
     await page.locator('.q').nth(1).locator('.opt').nth(0).click();
+    if (label === '3-cfa') check((await page.textContent('main')).includes('Relembre antes das questões'), '"relembre" antes do quiz');
     if (beforeFinish) await beforeFinish();
     await page.screenshot({ path: path.join(OUT, `${label}-quiz.png`), fullPage: true });
     await page.click('[data-act=next]');
@@ -406,7 +408,7 @@ function sse(text) {
   // ---- 7. Instalação nova: escolher a prova ----
   const p2 = await ctx.browser().newContext({ ...devices['iPhone 13'] }).then((c) => c.newPage());
   p2.on('pageerror', (e) => errors.push('pageerror(p2): ' + e.message));
-  p2.on('console', (m) => { if (m.type() === 'error') errors.push('console(p2): ' + m.text()); });
+  p2.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('ERR_INTERNET_DISCONNECTED')) errors.push('console(p2): ' + m.text()); });
   await p2.goto('http://localhost:8765/');
   await p2.waitForSelector('[data-t=custom]');
   check((await p2.textContent('h1')) === 'Qual é a sua prova?', 'instalação nova abre a escolha da prova');
@@ -424,6 +426,30 @@ function sse(text) {
   await p2.waitForSelector('details summary b');
   const pasted = await p2.$$eval('.item b', (e) => e.map((x) => x.textContent));
   check((await p2.textContent('details summary b')) === 'Exemplo: Free Cash Flow Valuation' && pasted.length >= 1, `colar texto (exemplo) cria blocos: ${pasted.length}`);
+
+  // Conexão caída: erro com detalhe e nova tentativa automática ao voltar para o app
+  p2.on('dialog', (d) => d.accept());
+  let drops = 0;
+  await p2.route('https://api.anthropic.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    if (drops < 4) { drops++; return route.abort('internetdisconnected'); } // 1 tentativa + 3 do SDK
+    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' }, body: sse(answerFor(JSON.parse(route.request().postData()))) });
+  });
+  await p2.click('#nav a[data-tab=settings]');
+  await p2.waitForSelector('#s-key');
+  await p2.fill('#s-key', 'sk-ant-test');
+  await p2.click('[data-act=save]');
+  await p2.click('#nav a[data-tab=library]');
+  await p2.waitForSelector('[data-act=gendoc]');
+  await p2.click('[data-act=gendoc]');
+  await p2.waitForFunction(() => /⚠️/.test(document.querySelector('.ico')?.textContent || ''), null, { timeout: 60000 });
+  await p2.click('.item');
+  await p2.waitForSelector('.warn');
+  const connErr = await p2.textContent('.warn');
+  check(connErr.includes('Sem conexão com a API') && connErr.includes('detalhe:'), `erro de conexão mostra o detalhe (${connErr.slice(0, 90)}…)`);
+  await p2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await p2.waitForSelector('.steps', { timeout: 30000 });
+  check(true, 'ao voltar para o app, o bloco interrompido é gerado de novo sozinho');
 
   const sw = await page.evaluate(async () => {
     const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);

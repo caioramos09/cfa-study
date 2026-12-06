@@ -53,9 +53,10 @@ function questionProps(exam) {
 const schemaFor = (exam) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'los', 'summary', 'key_concepts', 'formulas', 'exam_traps', 'mnemonic', 'recall_prompt', 'cards', ...Object.keys(questionProps(exam))],
+  required: ['title', 'intro', 'los', 'summary', 'key_concepts', 'formulas', 'exam_traps', 'mnemonic', 'recall_prompt', 'cards', ...Object.keys(questionProps(exam))],
   properties: {
     title: { type: 'string' },
+    intro: { type: 'string' },
     los: { type: 'array', items: { type: 'string' } },
     summary: { type: 'array', items: { type: 'string' } },
     key_concepts: {
@@ -85,6 +86,7 @@ const CFA_HEAD = `You are a senior CFA charterholder and instructor who also app
 You turn one chunk of CFA curriculum material into a compact study unit. Rules:
 - Ground everything in the provided source text. You may add standard CFA curriculum knowledge only to clarify, never to contradict the source.
 - "title": a short descriptive title for this chunk.
+- "intro": a 2-4 sentence plain-language introduction to the chunk's subject and why it matters, shown before the pre-test questions. Give context and motivation, not the answers to the mcqs.
 - "los": the Learning Outcome Statements covered (quote them if present in the text, otherwise infer them in CFA style: "describe...", "calculate...", "compare...").
 - "summary": 5-10 dense bullet points a candidate must know. No filler.
 - "key_concepts": the essential terms with precise one- or two-sentence explanations.
@@ -122,6 +124,7 @@ function systemFor(exam) {
 You turn one chunk of study material for this exam into a compact study unit. Rules:
 - Ground everything in the provided source text. You may add standard knowledge of the subject only to clarify, never to contradict the source.
 - "title": a short descriptive title for this chunk.
+- "intro": a 2-4 sentence plain-language introduction to the chunk's subject and why it matters, shown before the pre-test questions. Give context and motivation, not the answers to the mcqs.
 - "los": the learning objectives covered (quote them if present in the text, otherwise infer them: "describe...", "calculate...", "compare...").
 - "summary": 5-10 dense bullet points a candidate must know. No filler.
 - "key_concepts": the essential terms with precise one- or two-sentence explanations.
@@ -147,13 +150,20 @@ function client(key) {
   return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 3, timeout: 10 * 60 * 1000 });
 }
 
+const CONN = 'Sem conexão com a API';
+const CONN_HINT = ' Acontece quando o app sai da tela ou a tela apaga durante a geração, ou quando a internet oscila. O app tenta de novo quando você voltar.';
+const detail = (x) => { const m = String(x?.message || x || '').slice(0, 120); return m ? ` (detalhe: ${m})` : ''; };
+
 function friendlyError(e) {
   if (e instanceof Anthropic.AuthenticationError) return 'Chave da API inválida. Confira em Ajustes.';
   if (e instanceof Anthropic.PermissionDeniedError) return 'Sua chave não tem acesso a este modelo.';
   if (e instanceof Anthropic.RateLimitError) return 'Limite de uso da API atingido. Tente de novo em alguns minutos.';
   if (e instanceof Anthropic.BadRequestError) return 'Requisição recusada pela API: ' + (e.message || '').slice(0, 200);
-  if (e instanceof Anthropic.APIConnectionError) return 'Sem conexão com a API. Verifique a internet.';
+  if (e instanceof Anthropic.APIConnectionTimeoutError) return CONN + ' (tempo esgotado).' + CONN_HINT;
+  if (e instanceof Anthropic.APIConnectionError) return CONN + detail(e.cause) + '.' + CONN_HINT;
   if (e instanceof Anthropic.APIError) return 'Erro da API (' + e.status + '): ' + (e.message || '').slice(0, 200);
+  // Conexão caída no meio da resposta (o Safari chama de "Load failed").
+  if (e instanceof TypeError || /load failed|network ?error|failed to fetch|connection was lost|aborted/i.test(e.message || '')) return CONN + detail(e) + '.' + CONN_HINT;
   return e.message || String(e);
 }
 

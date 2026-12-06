@@ -137,3 +137,4 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 .choice b { font-size: .9rem; }
 .choice small { font-size: .72rem; color: var(--muted); line-height: 1.25; }
 .panel { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 2px; }
+.intro { border-left: 4px solid var(--accent); }

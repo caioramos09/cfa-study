@@ -86,7 +86,7 @@ const queue = {
   async add(blockIds) {
     for (const id of blockIds) {
       const b = await db.get('blocks', id);
-      if (b && (b.status === 'raw' || b.status === 'error')) { b.status = 'queued'; b.error = ''; await db.put('blocks', b); }
+      if (b && (b.status === 'raw' || b.status === 'error')) { b.status = 'queued'; b.error = ''; b.retries = 0; await db.put('blocks', b); }
     }
     this.run();
   },
@@ -128,7 +128,7 @@ async function saveGenerated(block, data) {
   const now = Date.now();
   block.title = data.title || block.title;
   block.lesson = {
-    los: data.los, summary: data.summary, key_concepts: data.key_concepts, formulas: data.formulas,
+    intro: data.intro || '', los: data.los, summary: data.summary, key_concepts: data.key_concepts, formulas: data.formulas,
     exam_traps: data.exam_traps, mnemonic: data.mnemonic, recall_prompt: data.recall_prompt,
   };
   block.status = 'ready';
@@ -265,7 +265,7 @@ async function viewToday() {
     </section>
     ${errors ? `<section class="card"><div class="row"><h2>Caderno de erros</h2><span class="big">${errors}</span></div>
       <button class="btn" data-act="errors">Refazer questões erradas</button></section>` : ''}
-    ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto.</p></section>` : ''}
+    ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto e a tela ligada.</p></section>` : ''}
   `, {
     lib: () => { libMode = ''; go('#/library'); },
     libai: () => { libMode = 'ai'; go('#/library'); },
@@ -475,7 +475,7 @@ async function viewBlock(id) {
       read: async () => { await finishBlock(b, cards); viewBlock(id); },
       ...editorHandlers(b, ed),
     });
-    if (b.status === 'queued' || b.status === 'generating') {
+    if (b.status !== 'raw') { // atualiza quando a geração (ou nova tentativa) terminar
       const f = () => { if (location.hash === '#/block/' + id) viewBlock(id); };
       queue.listeners.add(f);
       view.cleanup = () => queue.listeners.delete(f);
@@ -494,7 +494,15 @@ async function viewBlock(id) {
   let step = b.studiedAt ? 'lesson' : (pre.length ? 'pre' : 'lesson');
   const answers = {};
 
+  // Mini-aula antes de cada rodada de questões: introdução antes do pré-teste, "relembre" antes do quiz.
+  const introHtml = () => `<section class="card intro"><h3>Introdução</h3>
+    ${L.intro ? `<p>${nl(L.intro)}</p>` : ''}
+    ${L.los?.length ? `<p class="small"><b>Neste bloco você vai:</b></p><ul class="small">${L.los.slice(0, 4).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <p class="muted small">Agora, um pré-teste rápido. Chute sem medo: errar antes de estudar ajuda a fixar. A micro-aula vem logo depois.</p></section>`;
+  const recapHtml = () => (L.summary?.length ? `<section class="card intro"><h3>Relembre antes das questões</h3>
+    <ul class="small">${L.summary.slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : '');
   const lessonHtml = () => `
+    ${!pre.length && L.intro ? `<section class="card intro"><h3>Introdução</h3><p>${nl(L.intro)}</p></section>` : ''}
     ${b.kind === 'ai' ? '<section class="card warnbox"><p class="small">🧠 Gerado sem material, pelo conhecimento geral da IA. Confira pontos importantes em boas fontes.</p></section>' : ''}
     ${L.los?.length ? `<section class="card"><h3>LOS</h3><ul>${L.los.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     <section class="card"><h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>
@@ -546,7 +554,7 @@ async function viewBlock(id) {
     const progress = `<div class="steps">${steps.map((s, i) => `<i class="${i <= idx ? 'on' : ''}"></i>`).join('')}</div>`;
     let body = '';
     let nextLabel = 'Continuar';
-    if (step === 'pre') { body = pre.map((q, i) => qHtml(q, i, 'pre', pre)).join(''); nextLabel = 'Ir para a micro-aula'; }
+    if (step === 'pre') { body = introHtml() + pre.map((q, i) => qHtml(q, i, 'pre', pre)).join(''); nextLabel = 'Ir para a micro-aula'; }
     if (step === 'lesson') { body = lessonHtml(); nextLabel = b.studiedAt ? 'Refazer recordação e quiz' : 'Já li: testar memória'; }
     if (step === 'recall') {
       body = `<section class="card"><h3>Recordação livre</h3>
@@ -557,7 +565,7 @@ async function viewBlock(id) {
         <div id="cmp"></div></section>`;
       nextLabel = post.length ? 'Ir para o quiz' : 'Concluir bloco';
     }
-    if (step === 'quiz') { body = post.map((q, i) => qHtml(q, i, 'quiz', post)).join(''); nextLabel = 'Concluir bloco'; }
+    if (step === 'quiz') { body = recapHtml() + post.map((q, i) => qHtml(q, i, 'quiz', post)).join(''); nextLabel = 'Concluir bloco'; }
     if (step === 'done') {
       const all = [...pre, ...post];
       const right = all.filter((q) => (q.essay ? answers[q.id]?.ok : answers[q.id] === q.correct)).length;
@@ -1248,6 +1256,18 @@ async function route() {
 
 window.addEventListener('hashchange', route);
 queue.listeners.add(() => { if (view.name === 'library' || view.name === 'today') route(); });
+
+// Geração interrompida por falta de conexão (app em segundo plano, tela apagada, internet oscilando):
+// ao voltar para o app ou a internet voltar, tenta de novo (até 3 vezes por bloco).
+async function resumeAfterDrop() {
+  if (document.visibilityState !== 'visible' || queue.running || !settings.get().apiKey) return;
+  const failed = (await db.byIndex('blocks', 'status', 'error')).filter((b) => /conexão/i.test(b.error || '') && (b.retries || 0) < 3);
+  for (const b of failed) { b.retries = (b.retries || 0) + 1; b.status = 'queued'; b.error = ''; await db.put('blocks', b); }
+  if (failed.length) toast(`Retomando ${failed.length} bloco(s) interrompido(s)…`);
+  if ((await db.byIndex('blocks', 'status', 'queued')).length) queue.run();
+}
+document.addEventListener('visibilitychange', resumeAfterDrop);
+window.addEventListener('online', resumeAfterDrop);
 
 (async function init() {
   await migrate();
