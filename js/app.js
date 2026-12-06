@@ -32,9 +32,22 @@ function toast(msg, ms = 2600) {
   toast._t = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// Fórmulas: KaTeX (vendor/katex) troca o texto pela versão renderizada; se falhar, fica o texto puro.
+function renderMath(root) {
+  for (const el of root.querySelectorAll('[data-tex]')) {
+    try {
+      const d = document.createElement('div');
+      d.className = 'tex';
+      window.katex.render(el.dataset.tex, d, { throwOnError: true, displayMode: true });
+      el.replaceWith(d);
+    } catch { /* mantém o texto puro */ }
+  }
+}
+
 function render(html, h = {}) {
   handlers = h;
   $app.innerHTML = html;
+  renderMath($app);
   window.scrollTo(0, 0);
 }
 
@@ -395,7 +408,7 @@ async function viewBlock(id) {
     ${L.los?.length ? `<section class="card"><h3>LOS</h3><ul>${L.los.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     <section class="card"><h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>
     ${L.key_concepts?.length ? `<section class="card"><h3>Conceitos-chave</h3><dl>${L.key_concepts.map((k) => `<dt>${esc(k.term)}</dt><dd>${esc(k.explanation)}</dd>`).join('')}</dl></section>` : ''}
-    ${L.formulas?.length ? `<section class="card"><h3>Fórmulas</h3>${L.formulas.map((f) => `<div class="formula"><b>${esc(f.name)}</b><code>${esc(f.formula)}</code><span class="muted small">${esc(f.variables)}</span></div>`).join('')}</section>` : ''}
+    ${L.formulas?.length ? `<section class="card"><h3>Fórmulas</h3>${L.formulas.map((f) => `<div class="formula"><b>${esc(f.name)}</b><code ${f.latex ? `data-tex="${esc(f.latex)}"` : ''}>${esc(f.formula)}</code><span class="muted small">${esc(f.variables)}</span></div>`).join('')}</section>` : ''}
     ${L.exam_traps?.length ? `<section class="card trap"><h3>Pegadinhas de prova</h3><ul>${L.exam_traps.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     ${L.mnemonic ? `<section class="card"><h3>Para lembrar</h3><p>${esc(L.mnemonic)}</p></section>` : ''}
     <details class="card"><summary>Texto original (${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo})</summary><div class="src">${nl(b.text)}</div></details>`;

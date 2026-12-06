@@ -44,7 +44,7 @@ const schemaFor = (exam) => ({
     },
     formulas: {
       type: 'array',
-      items: { type: 'object', additionalProperties: false, required: ['name', 'formula', 'variables'], properties: { name: { type: 'string' }, formula: { type: 'string' }, variables: { type: 'string' } } },
+      items: { type: 'object', additionalProperties: false, required: ['name', 'formula', 'latex', 'variables'], properties: { name: { type: 'string' }, formula: { type: 'string' }, latex: { type: 'string' }, variables: { type: 'string' } } },
     },
     exam_traps: { type: 'array', items: { type: 'string' } },
     mnemonic: { type: 'string' },
@@ -68,7 +68,7 @@ You turn one chunk of CFA curriculum material into a compact study unit. Rules:
 - "los": the Learning Outcome Statements covered (quote them if present in the text, otherwise infer them in CFA style: "describe...", "calculate...", "compare...").
 - "summary": 5-10 dense bullet points a candidate must know. No filler.
 - "key_concepts": the essential terms with precise one- or two-sentence explanations.
-- "formulas": every formula in the chunk, written in plain text (e.g. "Modified duration = Macaulay duration / (1 + r/m)"), with variable definitions. Empty array if none.
+- "formulas": every formula in the chunk, written in plain text (e.g. "Modified duration = Macaulay duration / (1 + r/m)"), with variable definitions. Also give each formula in LaTeX in "latex" (math only, no $ delimiters, e.g. "D_{mod} = \\frac{D_{mac}}{1 + r/m}"). Empty array if none.
 - "exam_traps": the specific mistakes and confusions the exam exploits for this content.
 - "mnemonic": one memorable hook (acronym, analogy or story) for the hardest idea. Empty string if nothing fits.
 - "recall_prompt": one open question asking the learner to explain the chunk's core idea from memory.
@@ -95,7 +95,7 @@ You turn one chunk of study material for this exam into a compact study unit. Ru
 - "los": the learning objectives covered (quote them if present in the text, otherwise infer them: "describe...", "calculate...", "compare...").
 - "summary": 5-10 dense bullet points a candidate must know. No filler.
 - "key_concepts": the essential terms with precise one- or two-sentence explanations.
-- "formulas": every formula in the chunk, written in plain text, with variable definitions. Empty array if none.
+- "formulas": every formula in the chunk, written in plain text, with variable definitions. Also give each formula in LaTeX in "latex" (math only, no $ delimiters, e.g. "D_{mod} = \\frac{D_{mac}}{1 + r/m}"). Empty array if none.
 - "exam_traps": the specific mistakes and confusions the exam exploits for this content.
 - "mnemonic": one memorable hook (acronym, analogy or story) for the hardest idea. Empty string if nothing fits.
 - "recall_prompt": one open question asking the learner to explain the chunk's core idea from memory.

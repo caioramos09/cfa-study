@@ -5,7 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = process.env.OUT_DIR || require('os').tmpdir();
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2' };
 const srv = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';
   const f = path.join(ROOT, p);
@@ -19,7 +19,7 @@ const check = (ok, msg) => { console.log((ok ? '✔ ' : '✘ ') + msg); if (!ok)
 const mkGen = (n) => ({
   title: 'Time Value of Money', los: ['calculate the present value of a cash flow'],
   summary: ['PV = FV/(1+r)^n', 'Higher rates lower PV'], key_concepts: [{ term: 'Discount rate', explanation: 'Rate used to discount.' }],
-  formulas: [{ name: 'PV', formula: 'PV = FV / (1 + r)^N', variables: 'r = rate, N = periods' }],
+  formulas: [{ name: 'PV', formula: 'PV = FV / (1 + r)^N', latex: 'PV = \\frac{FV}{(1 + r)^N}', variables: 'r = rate, N = periods' }, { name: 'Quebrada', formula: 'X = (a', latex: '\\frac{', variables: '' }],
   exam_traps: ['Mixing annual and periodic rates'], mnemonic: 'Money today > money tomorrow', recall_prompt: 'Explain why PV falls when r rises.',
   cards: [{ type: 'qa', front: 'What happens to PV when r rises?', back: 'It falls.' }, { type: 'cloze', front: 'PV = FV / (1 + r)^____', back: 'N' }, { type: 'formula', front: 'PV of 110 in 1y at 10%?', back: '100' }],
   mcqs: [0, 1, 2, 3].map((i) => ({ stem: `Q${i}: PV of 110 in one year at 10% is closest to:`, options: ['90.9', '100.0', '121.0', '99.0', '110.0'].slice(0, n), correct: 1, explanation: '110/1.1 = 100.', difficulty: 'easy' })),
@@ -127,6 +127,10 @@ function sse(text) {
     await page.locator('.q').nth(0).locator('.opt').nth(0).click();
     await page.locator('.q').nth(1).locator('.opt').nth(1).click();
     await page.click('[data-act=next]');
+    if (label === '3-cfa') {
+      check((await page.$$eval('.formula .katex', (e) => e.length)) === 1 && (await page.$$eval('.formula code', (e) => e.map((x) => x.textContent))).join() === 'X = (a', 'fórmula em LaTeX renderizada; inválida fica em texto puro');
+      await page.screenshot({ path: path.join(OUT, '4-lesson.png'), fullPage: true });
+    }
     await page.click('[data-act=next]');
     await page.fill('#recall', 'PV falls when rates rise');
     await page.click('[data-act=compare]');
@@ -215,8 +219,7 @@ function sse(text) {
 
   const cfaBody = apiBodies.find((x) => x.body.output_config?.format);
   console.log('api url:', cfaBody.url, 'model:', cfaBody.body.model, 'fallbacks:', cfaBody.body.fallbacks, 'beta hdr:', cfaBody.headers['anthropic-beta'], 'browser hdr:', cfaBody.headers['anthropic-dangerous-direct-browser-access'], 'effort:', cfaBody.body.output_config.effort);
-  const aiSrc = fs.readFileSync(path.join(ROOT, 'js/ai.js'), 'utf8');
-  check(cfaBody.body.system === aiSrc.split('const CFA_SYSTEM = `')[1].split('`;')[0], 'CFA: prompt de sistema = texto CFA original, sem acréscimos');
+  check(cfaBody.body.system.startsWith('You are a senior CFA charterholder') && cfaBody.body.system.includes('exactly 3 options (A, B, C)') && cfaBody.body.system.includes('LaTeX in "latex"') && !!cfaBody.body.output_config.format.schema.properties.formulas.items.properties.latex, 'CFA: prompt do CFA, com LaTeX nas fórmulas');
   const um = cfaBody.body.messages[0].content;
   check(um.startsWith('CFA Level II — topic: Quantitative Methods.') && um.endsWith('Write all output in English (the exam language).'), 'CFA: mensagem com nível, matéria e idioma');
   check(!um.includes('CFA Institute. For'), 'rodapé removido do texto');
@@ -323,8 +326,14 @@ function sse(text) {
   check((await p2.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'CFA Level I', 'modelo CFA Level I criado');
   check((await p2.title()) === 'Estudos', 'título do app: Estudos');
 
-  const sw = await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()));
-  check(sw, 'service worker registrado');
+  const sw = await page.evaluate(async () => {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);
+    if (!reg) return 'sem registro';
+    const keys = await caches.keys();
+    const c = await caches.open(keys[0]);
+    return [keys[0], !!(await c.match('./vendor/katex/fonts/KaTeX_Main-Regular.woff2')), !!(await c.match('./vendor/katex/katex.min.js'))].join(' ');
+  });
+  check(/^estudos-v\d+ true true$/.test(sw), `service worker instalado com KaTeX no cache (${sw})`);
   console.log('api calls:', apiBodies.length);
   console.log('ERRORS:', errors);
   if (errors.length) fails.push('erros no console');

@@ -93,7 +93,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 ### Fase 3: Refinos 🟡
 - 🟢 Criar cards manualmente (também funciona sem IA)
 - 🟢 Editar e excluir cards (inclusive os da IA) e excluir questões ruins, na tela do bloco
-- ⚪ Fórmulas com renderização matemática
+- 🟢 Fórmulas com renderização matemática (KaTeX local, offline; a IA manda LaTeX e o texto puro fica de reserva)
 - ⚪ Lembrete diário (notificação no iOS, PWA instalado)
 - ⚪ Modo Level II (item sets / vinhetas) e Level III (respostas dissertativas)
 
@@ -122,6 +122,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 | Decisão | Escolha |
 |---|---|
 | Edição de cards | Dentro do bloco, seção "Cards" (antes "Meus cards"). Editar mantém o histórico FSRS do card; excluir questão vale também para o fluxo em andamento |
+| Fórmulas | KaTeX 0.16 copiado para `vendor/katex` (só fontes woff2, que o Safari usa). Blocos antigos, sem LaTeX, continuam em texto |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -152,3 +153,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Fase 1.5 concluída: provas configuráveis (modelos CFA, personalizada, criada com IA), várias provas em paralelo, migração automática, app renomeado para "Estudos". |
 | 06/12/2026 | Fase 2 concluída: blocos novos priorizados também pela fraqueza na matéria, com o motivo na tela Hoje. |
 | 06/12/2026 | Editar e excluir cards e excluir questões, na tela do bloco. |
+| 06/12/2026 | Fórmulas renderizadas com KaTeX (offline), com texto puro de reserva. |

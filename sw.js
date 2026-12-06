@@ -1,10 +1,12 @@
 // Service worker: guarda o app para uso offline. Troque VERSION a cada publicação.
-const VERSION = 'estudos-v4';
+const VERSION = 'estudos-v5';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/fsrs.js', './js/ingest.js', './js/ai.js', './js/topics.js',
   './vendor/anthropic.mjs', './vendor/pdf.min.mjs', './vendor/pdf.worker.min.mjs', './vendor/jszip.min.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
+  './vendor/katex/katex.min.js', './vendor/katex/katex.min.css',
+  ...['AMS-Regular', 'Caligraphic-Bold', 'Caligraphic-Regular', 'Fraktur-Bold', 'Fraktur-Regular', 'Main-Bold', 'Main-BoldItalic', 'Main-Italic', 'Main-Regular', 'Math-BoldItalic', 'Math-Italic', 'SansSerif-Bold', 'SansSerif-Italic', 'SansSerif-Regular', 'Script-Regular', 'Size1-Regular', 'Size2-Regular', 'Size3-Regular', 'Size4-Regular', 'Typewriter-Regular'].map((f) => `./vendor/katex/fonts/KaTeX_${f}.woff2`),
 ];
 
 self.addEventListener('install', (e) => {
