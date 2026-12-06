@@ -92,7 +92,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 
 ### Fase 3: Refinos 🟡
 - 🟢 Criar cards manualmente (também funciona sem IA)
-- ⚪ Editar e excluir cards
+- 🟢 Editar e excluir cards (inclusive os da IA) e excluir questões ruins, na tela do bloco
 - ⚪ Fórmulas com renderização matemática
 - ⚪ Lembrete diário (notificação no iOS, PWA instalado)
 - ⚪ Modo Level II (item sets / vinhetas) e Level III (respostas dissertativas)
@@ -121,6 +121,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 ### Fases 2 e 3
 | Decisão | Escolha |
 |---|---|
+| Edição de cards | Dentro do bloco, seção "Cards" (antes "Meus cards"). Editar mantém o histórico FSRS do card; excluir questão vale também para o fluxo em andamento |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -150,3 +151,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | App no ar no GitHub Pages e aberto no iPhone. |
 | 06/12/2026 | Fase 1.5 concluída: provas configuráveis (modelos CFA, personalizada, criada com IA), várias provas em paralelo, migração automática, app renomeado para "Estudos". |
 | 06/12/2026 | Fase 2 concluída: blocos novos priorizados também pela fraqueza na matéria, com o motivo na tela Hoje. |
+| 06/12/2026 | Editar e excluir cards e excluir questões, na tela do bloco. |

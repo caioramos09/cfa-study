@@ -356,6 +356,7 @@ async function viewBlock(id) {
   const b = await db.get('blocks', id);
   if (!b) return go('#/library');
   const [qs, cards] = await Promise.all([db.byIndex('questions', 'blockId', id), db.byIndex('cards', 'blockId', id)]);
+  const ed = { cards, qs: null, editing: null };
 
   if (b.status !== 'ready') {
     render(`
@@ -365,13 +366,13 @@ async function viewBlock(id) {
         ${b.status === 'queued' || b.status === 'generating' ? '<p>⚙️ Na fila de geração… mantenha o app aberto.</p>' : `<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
         <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
       </section>
-      ${manualCardsSection(cards)}
+      ${editorSection(ed)}
       <section class="card"><h2>Texto original</h2><div class="src">${nl(b.text)}</div></section>
     `, {
       back: () => history.back(),
       gen: async () => { await queue.add([id]); viewBlock(id); },
       read: async () => { await finishBlock(b, cards); viewBlock(id); },
-      ...manualCardHandlers(b, () => viewBlock(id)),
+      ...editorHandlers(b, ed),
     });
     if (b.status === 'queued' || b.status === 'generating') {
       const f = () => { if (location.hash === '#/block/' + id) viewBlock(id); };
@@ -386,6 +387,7 @@ async function viewBlock(id) {
   const qsShuffled = shuffle(qs);
   const pre = qsShuffled.slice(0, Math.min(2, Math.max(0, qs.length - 2)));
   const post = qsShuffled.slice(pre.length);
+  Object.assign(ed, { qs, also: [pre, post] });
   let step = b.studiedAt ? 'lesson' : (pre.length ? 'pre' : 'lesson');
   const answers = {};
 
@@ -442,7 +444,7 @@ async function viewBlock(id) {
       <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
       ${progress}${body}
       ${step !== 'done' ? `<button class="btn primary wide" data-act="next">${nextLabel}</button>` : ''}
-      ${step === 'lesson' ? manualCardsSection(cards) : ''}
+      ${step === 'lesson' ? editorSection(ed) : ''}
       ${step === 'lesson' ? '<button class="btn small wide" data-act="regen">Gerar de novo com IA</button>' : ''}
     `, {
       back: () => history.back(),
@@ -464,30 +466,73 @@ async function viewBlock(id) {
         draw();
       },
       regen: async () => { if (confirm('Gerar de novo substitui cards e questões deste bloco (o progresso deles será perdido). Continuar?')) { b.status = 'raw'; await db.put('blocks', b); await queue.add([id]); viewBlock(id); } },
-      ...manualCardHandlers(b, () => viewBlock(id)),
+      ...editorHandlers(b, ed),
     });
   };
   draw();
 }
 
-function manualCardsSection(cards) {
-  const manual = cards.filter((c) => c.manual);
-  return `<details class="card"><summary>Meus cards (${manual.length})</summary>
-    ${manual.map((c) => `<div class="mini"><b>${esc(c.front)}</b><br>${esc(c.back)}</div>`).join('')}
-    <input id="mc-front" placeholder="Pergunta"><textarea id="mc-back" rows="2" placeholder="Resposta"></textarea>
-    <button class="btn small" data-act="addcard">Adicionar card</button></details>`;
+// Cards e questões do bloco: adicionar, editar e excluir (inclusive os gerados pela IA).
+// Atualiza só estas seções, sem sair do passo atual do estudo.
+const cardsInner = (ed) => `<summary>Cards (${ed.cards.length})</summary>
+  ${ed.cards.map((c) => (ed.editing === c.id ? `<div class="mini">
+      <textarea id="ce-front" rows="2">${esc(c.front)}</textarea><textarea id="ce-back" rows="2">${esc(c.back)}</textarea>
+      <div class="row gap"><button class="btn small" data-act="savecard" data-id="${esc(c.id)}">Salvar</button><button class="btn small" data-act="canceledit">Cancelar</button></div></div>`
+    : `<div class="mini"><b>${esc(c.front)}</b><br>${esc(c.back)}
+      <div class="row gap"><button class="btn small" data-act="editcard" data-id="${esc(c.id)}">Editar</button><button class="btn small danger" data-act="delcard" data-id="${esc(c.id)}">Excluir</button></div></div>`)).join('')}
+  <input id="mc-front" placeholder="Nova pergunta"><textarea id="mc-back" rows="2" placeholder="Resposta"></textarea>
+  <button class="btn small" data-act="addcard">Adicionar card</button>`;
+const qsInner = (ed) => `<summary>Questões (${ed.qs.length})</summary>
+  <p class="muted small">Exclua questões mal formuladas ou com gabarito errado.</p>
+  ${ed.qs.map((q) => `<div class="mini">${esc(q.stem.slice(0, 200))}${q.stem.length > 200 ? '…' : ''}
+    <div class="row"><span class="muted small">Resposta: ${ansName(q)}</span><button class="btn small danger" data-act="delq" data-id="${esc(q.id)}">Excluir</button></div></div>`).join('')}`;
+
+function editorSection(ed) {
+  return `<details class="card" id="ed-cards">${cardsInner(ed)}</details>${ed.qs ? `<details class="card" id="ed-qs">${qsInner(ed)}</details>` : ''}`;
 }
 
-function manualCardHandlers(b, refresh) {
+function editorHandlers(b, ed) {
+  const refill = () => {
+    const c = document.getElementById('ed-cards'); if (c) c.innerHTML = cardsInner(ed);
+    const q = document.getElementById('ed-qs'); if (q && ed.qs) q.innerHTML = qsInner(ed);
+  };
+  const card = (el) => ed.cards.find((c) => c.id === el.dataset.id);
   return {
     addcard: async () => {
       const front = document.getElementById('mc-front').value.trim();
       const back = document.getElementById('mc-back').value.trim();
       if (!front || !back) return toast('Preencha pergunta e resposta.');
       const active = !!b.studiedAt;
-      await db.put('cards', { id: uid(), examId: b.examId, blockId: b.id, topic: b.topic, type: 'qa', front, back, manual: true, active, ...newState(), due: active ? Date.now() : Infinity });
+      const c = { id: uid(), examId: b.examId, blockId: b.id, topic: b.topic, type: 'qa', front, back, manual: true, active, ...newState(), due: active ? Date.now() : Infinity };
+      await db.put('cards', c);
+      ed.cards.push(c);
       toast('Card adicionado.');
-      refresh();
+      refill();
+    },
+    editcard: (el) => { ed.editing = el.dataset.id; refill(); },
+    canceledit: () => { ed.editing = null; refill(); },
+    savecard: async (el) => {
+      const c = card(el);
+      const front = document.getElementById('ce-front').value.trim();
+      const back = document.getElementById('ce-back').value.trim();
+      if (!front || !back) return toast('Preencha pergunta e resposta.');
+      Object.assign(c, { front, back });
+      await db.put('cards', c);
+      ed.editing = null;
+      toast('Card salvo.');
+      refill();
+    },
+    delcard: async (el) => {
+      if (!confirm('Excluir este card?')) return;
+      await db.del('cards', el.dataset.id);
+      ed.cards.splice(ed.cards.indexOf(card(el)), 1);
+      refill();
+    },
+    delq: async (el) => {
+      if (!confirm('Excluir esta questão?')) return;
+      await db.del('questions', el.dataset.id);
+      for (const arr of [ed.qs, ...(ed.also || [])]) { const i = arr.findIndex((q) => q.id === el.dataset.id); if (i >= 0) arr.splice(i, 1); }
+      refill();
     },
   };
 }

@@ -154,6 +154,25 @@ function sse(text) {
   const cfaOpts = await studyFirst('3-cfa');
   check(cfaOpts.length === 3 && cfaOpts[2].startsWith('C'), 'CFA: 3 alternativas A/B/C');
 
+  // Editar e excluir cards e questões na tela do bloco
+  await page.click('#nav a[data-tab=library]');
+  await page.waitForSelector('.item');
+  await page.click('.item');
+  await page.waitForSelector('#ed-cards');
+  const blockId = await page.evaluate(() => location.hash.split('/')[2]);
+  await page.click('#ed-cards summary');
+  await page.locator('#ed-cards [data-act=editcard]').first().click();
+  await page.fill('#ce-front', 'Pergunta editada <i>x</i>');
+  await page.click('[data-act=savecard]');
+  await page.locator('#ed-cards [data-act=delcard]').last().click();
+  await page.click('#ed-qs summary');
+  await page.locator('#ed-qs [data-act=delq]').first().click();
+  const edited = await idb(async (all, put, id) => ({ cards: (await all('cards')).filter((c) => c.blockId === id), qs: (await all('questions')).filter((q) => q.blockId === id) }), blockId);
+  check(edited.cards.length === 2 && edited.cards.some((c) => c.front === 'Pergunta editada <i>x</i>' && c.active) && edited.qs.length === 3, 'editar/excluir card e excluir questão (inclusive da IA)');
+  check((await page.textContent('#ed-cards summary')) === 'Cards (2)' && (await page.textContent('#ed-qs summary')) === 'Questões (3)' && !!(await page.$('.steps')), 'edição atualiza a seção sem sair do bloco');
+  check(!(await page.$('#ed-cards i')), 'card editado exibido escapado');
+  await page.screenshot({ path: path.join(OUT, '3b-editor.png'), fullPage: true });
+
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('[data-act=review]');
   const why = await page.$$eval('.why', (e) => e.map((x) => x.textContent));
