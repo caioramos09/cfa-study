@@ -1,4 +1,4 @@
-# CFA Study: Roadmap
+# Study (começando pelo CFA): Roadmap
 
 > Status: 🟢 concluído · 🟡 em andamento · ⚪ não iniciado
 > Última atualização: 06/12/2026 (MVP construído)
@@ -62,7 +62,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Estrutura do projeto, ícones e manifest
 - 🟢 Repositório privado no GitHub: `caioramos09/cfa-study`
 
-### Fase 1: MVP utilizável 🟡 ← *falta só publicar*
+### Fase 1: MVP utilizável 🟡 ← *publicação em andamento*
 - 🟢 Upload de PDF, PPTX ou TXT, com escolha da matéria do CFA
 - 🟢 Divisão automática em blocos (respeitando quebras de seção, removendo cabeçalhos e rodapés repetidos)
 - 🟢 Geração por IA: micro-aula, conceitos-chave, fórmulas, pegadinhas, flashcards, questões A/B/C
@@ -72,7 +72,14 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Configurações: chave da API, modelo, idioma, data da prova
 - 🟢 Backup: exportar e importar
 - 🟢 PWA: offline e instalável
-- 🟡 Publicar num endereço acessível pelo iPhone (aguardando sua decisão)
+- 🟡 Publicar no GitHub Pages: repositório já público, falta ativar o Pages e testar no iPhone
+
+### Fase 1.5: Qualquer prova, não só o CFA ⚪ ← *próximo passo*
+- ⚪ Cadastro de "Provas/Trilhas": nome, matérias com pesos, formato das questões (nº de alternativas, tempo por questão, tipo de resposta), idioma
+- ⚪ CFA L1/L2/L3 vira um modelo pronto; outras provas são criadas do zero ou com a IA sugerindo matérias e pesos a partir do edital
+- ⚪ Prompt da IA adaptado a cada prova (estilo das questões, banca, idioma)
+- ⚪ Várias provas em paralelo, cada uma com o próprio plano e progresso
+- ⚪ Migração automática do que já foi estudado no CFA
 
 ### Fase 2: Preparação para a prova 🟡 (adiantada)
 - 🟢 Plano automático: data da prova → blocos por dia (fecha tudo 3 semanas antes da prova)
@@ -113,3 +120,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 |---|---|
 | 06/12/2026 | Projeto iniciado. Stack e método definidos. Bibliotecas baixadas. |
 | 06/12/2026 | MVP construído e testado. Fase 2 adiantada (simulado, caderno de erros, progresso, plano). |
+| 06/12/2026 | Escopo ampliado: o sistema serve para qualquer prova, com o CFA como primeiro caso. Nova Fase 1.5. |
