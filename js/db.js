@@ -1,7 +1,8 @@
 // Camada mínima sobre IndexedDB.
 const DB_NAME = 'cfa-study';
-const VERSION = 1;
+const VERSION = 2; // v2: store "exams"; examId nos registros (migração em app.js)
 const STORES = {
+  exams: { keyPath: 'id' },
   docs: { keyPath: 'id' },
   blocks: { keyPath: 'id', indexes: ['docId', 'topic', 'status'] },
   cards: { keyPath: 'id', indexes: ['blockId', 'topic', 'due'] },
@@ -53,11 +54,14 @@ export const db = {
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-// Configurações ficam no localStorage (pequenas, síncronas).
+// Configurações globais ficam no localStorage (pequenas, síncronas). As de cada prova ficam na store "exams".
+// lang/level/examDate/newBlocksPerDay só são lidos na migração de dados antigos (v1).
 const DEFAULTS = {
-  apiKey: '', model: 'claude-opus-5-5', lang: 'en', level: 'I',
-  examDate: '', newBlocksPerDay: 2, theme: 'auto',
+  apiKey: '', model: 'claude-opus-5-5', theme: 'auto', activeExam: '', reviewAll: false,
+  lang: 'en', level: 'I', examDate: '', newBlocksPerDay: 2,
 };
+// Configurações gravadas pela versão 1 (antes das provas): existem e não têm activeExam.
+export const legacySettings = () => { try { const r = JSON.parse(localStorage.getItem('cfa-settings') || 'null'); return !!r && !('activeExam' in r); } catch { return false; } };
 export const settings = {
   get() { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('cfa-settings') || '{}') }; } catch { return { ...DEFAULTS }; } },
   set(patch) { const s = { ...this.get(), ...patch }; localStorage.setItem('cfa-settings', JSON.stringify(s)); return s; },

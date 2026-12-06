@@ -1,7 +1,7 @@
-# Study (começando pelo CFA): Roadmap
+# Estudos (começando pelo CFA): Roadmap
 
 > Status: 🟢 concluído · 🟡 em andamento · ⚪ não iniciado
-> Última atualização: 06/12/2026 (MVP construído)
+> Última atualização: 06/12/2026 (Fase 1.5: qualquer prova)
 
 ---
 
@@ -74,12 +74,13 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 PWA: offline e instalável
 - 🟢 Publicado: https://caioramos09.github.io/cfa-study/ (abre no iPhone, publicação automática a cada push na main)
 
-### Fase 1.5: Qualquer prova, não só o CFA ⚪ ← *próximo passo*
-- ⚪ Cadastro de "Provas/Trilhas": nome, matérias com pesos, formato das questões (nº de alternativas, tempo por questão, tipo de resposta), idioma
-- ⚪ CFA L1/L2/L3 vira um modelo pronto; outras provas são criadas do zero ou com a IA sugerindo matérias e pesos a partir do edital
-- ⚪ Prompt da IA adaptado a cada prova (estilo das questões, banca, idioma)
-- ⚪ Várias provas em paralelo, cada uma com o próprio plano e progresso
-- ⚪ Migração automática do que já foi estudado no CFA
+### Fase 1.5: Qualquer prova, não só o CFA 🟢
+- 🟢 Cadastro de Provas: nome, matérias com pesos, formato (2 a 5 alternativas ou certo/errado), segundos por questão, idioma, data, blocos/dia e campo "estilo/banca/observações" que vai para a IA
+- 🟢 CFA Level I/II/III como modelos prontos; "Prova personalizada" do zero; "Criar com IA" (cola o edital, a IA sugere nome, matérias, pesos e formato, você revisa)
+- 🟢 Prompt e schema da IA montados a partir da prova (CFA continua com o prompt original, idêntico)
+- 🟢 Várias provas em paralelo: seletor no topo de Hoje e em Ajustes; Biblioteca, Hoje, Simulado e Progresso filtram pela prova ativa; revisão "só esta prova" (padrão) ou "todas"
+- 🟢 Migração automática: dados antigos viram a prova "CFA Level <nível>" com as configurações anteriores (inclusive backups antigos importados)
+- 🟢 Marca do app: "Estudos" (o repositório continua `cfa-study`, porque o endereço do Pages depende dele)
 
 ### Fase 2: Preparação para a prova 🟡 (adiantada)
 - 🟢 Plano automático: data da prova → blocos por dia (fecha tudo 3 semanas antes da prova)
@@ -102,9 +103,25 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 
 ---
 
+## Decisões (Fase 1.5)
+| Decisão | Escolha |
+|---|---|
+| Instalação nova (sem dados) | Abre a tela "Qual é a sua prova?" em vez de criar o CFA automaticamente |
+| Editor de matérias | Uma linha por matéria, `CÓDIGO \| Nome \| Peso` (ou `Nome \| Peso`, código gerado). Simples no celular |
+| Certo/errado | Salvo como questão de 2 opções ("Certo"/"Errado"), sem letras; reaproveita todo o fluxo existente |
+| Idiomas do conteúdo | Inglês, português e espanhol. No CFA, "português" mantém os termos técnicos em inglês, como antes |
+| Sequência de dias (🔥) | Continua global (hábito de estudo); o resto do Progresso é por prova |
+| Excluir prova | Apaga também materiais, cards, questões e histórico dela (com confirmação) |
+| Identificador do backup | Continua `app: "cfa-study"` (formato interno), `version: 2`; aceita `version: 1` |
+
 ## Como foi verificado
-Teste automatizado num iPhone 13 simulado (Chromium), com a IA simulada (sem gastar API): upload de PDF de 12 páginas → 3 blocos → geração → pré-teste → aula → recordação → quiz → revisão FSRS → simulado → caderno de erros → progresso. Zero erros no console.
-**Ainda não validado:** chamada real à API do Claude (precisa da sua chave) e o Safari real do iPhone.
+Teste automatizado (`tests/e2e.js`) num iPhone 13 simulado (Chromium), com a IA simulada (sem gastar API):
+- Migração: banco da versão 1 com dados e configurações (Level II) → prova "CFA Level II" com data, blocos/dia e idioma antigos; todos os registros ganham a prova.
+- Fluxo CFA completo: upload de PDF → blocos → geração → pré-teste → aula → recordação → quiz → revisão FSRS → simulado (90 s/questão) → caderno de erros → progresso. Prompt de sistema do CFA conferido como idêntico ao anterior; modelo, fallbacks, beta e effort mantidos.
+- Prova personalizada com 4 alternativas (prompt, schema, idioma, estilo e tempo do simulado próprios); prova certo/errado criada com "Criar com IA"; troca de prova ativa; revisão "só esta prova" × "todas"; filtros da Biblioteca e do Progresso; texto da IA com HTML exibido escapado.
+- Backup: exportar (v2, com provas, sem a chave), importar backup v1 (vira "CFA Level I") e reimportar o v2. Instalação nova abre a escolha da prova. Zero erros no console.
+
+**Ainda não validado:** chamada real à API do Claude (inclusive a qualidade da sugestão de matérias/pesos a partir de um edital real), o Safari real do iPhone e a atualização do app já instalado (troca do service worker para `estudos-v2`).
 
 ---
 
@@ -122,3 +139,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | MVP construído e testado. Fase 2 adiantada (simulado, caderno de erros, progresso, plano). |
 | 06/12/2026 | Escopo ampliado: o sistema serve para qualquer prova, com o CFA como primeiro caso. Nova Fase 1.5. |
 | 06/12/2026 | App no ar no GitHub Pages e aberto no iPhone. |
+| 06/12/2026 | Fase 1.5 concluída: provas configuráveis (modelos CFA, personalizada, criada com IA), várias provas em paralelo, migração automática, app renomeado para "Estudos". |

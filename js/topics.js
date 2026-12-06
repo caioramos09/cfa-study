@@ -1,4 +1,5 @@
-// Matérias e pesos aproximados do exame (ponto médio das faixas publicadas pelo CFA Institute).
+// Provas: modelos prontos e utilidades de matérias/pesos.
+// CFA: pesos aproximados (ponto médio das faixas publicadas pelo CFA Institute).
 // Confira os pesos oficiais do seu ano de prova no site do CFA Institute.
 export const TOPICS = {
   I: [
@@ -35,6 +36,24 @@ export const TOPICS = {
   ],
 };
 
-export const topicList = (level) => TOPICS[level] || TOPICS.I;
-export const topicName = (level, code) => (topicList(level).find((t) => t[0] === code) || [code, code])[1];
-export const topicWeight = (level, code) => (topicList(level).find((t) => t[0] === code) || [0, 0, 5])[2];
+export const LANGS = [['en', 'Inglês'], ['pt', 'Português'], ['es', 'Espanhol']];
+
+// Prova: { id, name, kind ('cfa' | 'custom'), level, topics: [{code, name, weight}], format ('mcq' | 'tf'),
+//          options (2-5), secsPerQ, lang, examDate, newBlocksPerDay, style }
+export function cfaExam(level, base = {}) {
+  const lv = TOPICS[level] ? level : 'I';
+  return {
+    name: `CFA Level ${lv}`, kind: 'cfa', level: lv,
+    topics: TOPICS[lv].map(([code, name, weight]) => ({ code, name, weight })),
+    format: 'mcq', options: 3, secsPerQ: 90, lang: 'en', examDate: '', newBlocksPerDay: 2, style: '',
+    ...base,
+  };
+}
+
+export const blankExam = () => ({
+  name: '', kind: 'custom', topics: [], format: 'mcq', options: 4, secsPerQ: 120, lang: 'pt', examDate: '', newBlocksPerDay: 2, style: '',
+});
+
+const find = (exam, code) => (exam?.topics || []).find((t) => t.code === code);
+export const topicName = (exam, code) => find(exam, code)?.name || code;
+export const topicWeight = (exam, code) => find(exam, code)?.weight ?? 5;

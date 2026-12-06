@@ -1,8 +1,8 @@
-import { db, uid, settings } from './db.js';
+import { db, uid, settings, legacySettings } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, MODELS } from './ai.js';
-import { topicList, topicName, topicWeight } from './topics.js';
+import { generateBlock, testKey, suggestExam, MODELS } from './ai.js';
+import { cfaExam, blankExam, topicName, topicWeight, LANGS } from './topics.js';
 
 const $app = document.getElementById('app');
 const DAY = 86400000;
@@ -11,7 +11,14 @@ const nl = (s) => esc(s).replace(/\n/g, '<br>');
 const LETTERS = ['A', 'B', 'C', 'D', 'E'];
 const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const dayKey = (ts) => new Date(ts).toLocaleDateString('sv');
-const lvl = () => settings.get().level;
+
+// Prova ativa (recarregada a cada rota). Biblioteca, Hoje, Simulado e Progresso mostram só os dados dela.
+let exam = null;
+let exams = [];
+let examsById = {};
+const mine = (rows) => rows.filter((r) => r.examId === exam?.id);
+const optLabel = (q, j) => (q.tf ? '' : `<b>${LETTERS[j]}</b> `);
+const ansName = (q) => (q.tf ? esc(q.options[q.correct]) : LETTERS[q.correct]);
 
 let handlers = {};
 let view = { name: '', cleanup: null };
@@ -46,7 +53,12 @@ function setNav(name) {
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
 }
 
-const topicOptions = (sel) => topicList(lvl()).map(([c, n]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
+const topicOptions = (sel) => exam.topics.map((t) => `<option value="${esc(t.code)}" ${t.code === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+
+const examPicker = () => `<select class="exam-pick" data-change="pickexam" aria-label="Prova ativa">
+  ${exams.map((e) => `<option value="${esc(e.id)}" ${e.id === exam.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
+  <option value="__new">＋ Nova prova…</option></select>`;
+const pickExam = (el) => { if (el.value === '__new') return go('#/exam/new'); settings.set({ activeExam: el.value }); route(); };
 
 // ---------- Fila de geração por IA ----------
 const queue = {
@@ -76,7 +88,7 @@ const queue = {
         await db.put('blocks', next);
         this.notify();
         try {
-          const { data } = await generateBlock(next, lvl());
+          const { data } = await generateBlock(next, examsById[next.examId] || (await db.get('exams', next.examId)) || exam);
           await saveGenerated(next, data);
         } catch (e) {
           next.status = 'error';
@@ -109,20 +121,20 @@ async function saveGenerated(block, data) {
   await db.delMany('cards', oldCards.filter((c) => !c.manual).map((c) => c.id));
   await db.delMany('questions', oldQs.map((q) => q.id));
   await db.putMany('cards', (data.cards || []).map((c) => ({
-    id: uid(), blockId: block.id, topic: block.topic, type: c.type, front: c.front, back: c.back,
+    id: uid(), examId: block.examId, blockId: block.id, topic: block.topic, type: c.type, front: c.front, back: c.back,
     active: false, ...newState(), due: Infinity,
   })));
   await db.putMany('questions', (data.mcqs || []).map((q) => ({
-    id: uid(), blockId: block.id, topic: block.topic, stem: q.stem, options: q.options, correct: q.correct,
-    explanation: q.explanation, difficulty: q.difficulty, attempts: 0, wrong: 0, inErrorLog: false,
+    id: uid(), examId: block.examId, blockId: block.id, topic: block.topic, stem: q.stem, options: q.options, correct: q.correct,
+    explanation: q.explanation, difficulty: q.difficulty, tf: !!q.tf, attempts: 0, wrong: 0, inErrorLog: false,
   })));
   await db.put('blocks', block);
 }
 
 // ---------- Consultas comuns ----------
-async function dueCards() {
+async function dueCards(allExams = settings.get().reviewAll) {
   const now = Date.now();
-  return (await db.all('cards')).filter((c) => c.active && c.due <= now);
+  return (await db.all('cards')).filter((c) => c.active && c.due <= now && (allExams || c.examId === exam.id));
 }
 
 async function streak() {
@@ -137,7 +149,7 @@ async function streak() {
 
 // Escolhe os próximos blocos: prioriza matérias de maior peso e menor cobertura.
 async function nextBlocks(n) {
-  const blocks = await db.all('blocks');
+  const blocks = mine(await db.all('blocks'));
   const byTopic = {};
   for (const b of blocks) (byTopic[b.topic] ||= []).push(b);
   const pick = [];
@@ -148,7 +160,7 @@ async function nextBlocks(n) {
   while (pick.length < n) {
     const cand = state.filter((s) => s.pending.length);
     if (!cand.length) break;
-    cand.sort((a, b) => topicWeight(lvl(), b.t) * (1 - b.studied / b.total) - topicWeight(lvl(), a.t) * (1 - a.studied / a.total));
+    cand.sort((a, b) => topicWeight(exam, b.t) * (1 - b.studied / b.total) - topicWeight(exam, a.t) * (1 - a.studied / a.total));
     const s = cand[0];
     pick.push(s.pending.shift());
     s.studied++;
@@ -157,7 +169,7 @@ async function nextBlocks(n) {
 }
 
 function daysToExam() {
-  const d = settings.get().examDate;
+  const d = exam.examDate;
   if (!d) return null;
   return Math.ceil((new Date(d + 'T12:00:00') - Date.now()) / DAY);
 }
@@ -165,7 +177,8 @@ function daysToExam() {
 // ---------- HOJE ----------
 async function viewToday() {
   setNav('today');
-  const [due, blocks, questions, st, next] = await Promise.all([dueCards(), db.all('blocks'), db.all('questions'), streak(), nextBlocks(settings.get().newBlocksPerDay)]);
+  const reviewAll = settings.get().reviewAll && exams.length > 1;
+  const [due, blocks, questions, st, next] = await Promise.all([dueCards(reviewAll), db.all('blocks').then(mine), db.all('questions').then(mine), streak(), nextBlocks(exam.newBlocksPerDay)]);
   const today = dayKey(Date.now());
   const studiedToday = blocks.filter((b) => b.studiedAt && dayKey(b.studiedAt) === today).length;
   const errors = questions.filter((q) => q.inErrorLog).length;
@@ -176,7 +189,7 @@ async function viewToday() {
   if (dte !== null && dte > 0) {
     const studyDays = Math.max(1, dte - 21); // últimas 3 semanas: só revisão e simulados
     const perDay = Math.ceil(remaining / studyDays);
-    plan = `<p class="muted small">Faltam ${remaining} blocos. Para fechar tudo 3 semanas antes da prova: <b>${perDay} bloco(s)/dia</b>.${perDay > settings.get().newBlocksPerDay ? ' Considere aumentar a meta em Ajustes.' : ''}</p>`;
+    plan = `<p class="muted small">Faltam ${remaining} blocos. Para fechar tudo 3 semanas antes da prova: <b>${perDay} bloco(s)/dia</b>.${perDay > exam.newBlocksPerDay ? ' Considere aumentar a meta em Ajustes.' : ''}</p>`;
   }
   const hello = blocks.length === 0;
   render(`
@@ -186,21 +199,23 @@ async function viewToday() {
         ${dte !== null ? `<span class="chip">${dte > 0 ? `${dte} dias p/ prova` : 'Dia da prova!'}</span>` : ''}
         <span class="chip">🔥 ${st} dia(s)</span>
       </div>
+      ${examPicker()}
     </header>
     ${hello ? `
       <section class="card hero">
         <h2>Comece pela Biblioteca</h2>
-        <p>Envie um PDF ou slides do currículo. O app divide tudo em blocos de ~15 min e gera micro-aula, flashcards e questões no estilo CFA.</p>
+        <p>Envie um PDF ou slides do currículo. O app divide tudo em blocos de ~15 min e gera micro-aula, flashcards e questões no estilo da prova.</p>
         <button class="btn primary" data-act="lib">Enviar material</button>
         ${!settings.get().apiKey ? '<p class="muted small">Antes, coloque sua chave da API do Claude em Ajustes.</p>' : ''}
       </section>` : ''}
     <section class="card">
       <div class="row"><h2>Revisões</h2><span class="big">${due.length}</span></div>
       <p class="muted small">Cards no ponto ideal de revisão, misturando matérias.</p>
+      ${exams.length > 1 ? `<label class="check"><input type="checkbox" id="rv-all" data-change="scope" ${reviewAll ? 'checked' : ''}> Incluir todas as provas</label>` : ''}
       <button class="btn primary" data-act="review" ${due.length ? '' : 'disabled'}>${due.length ? 'Revisar agora' : 'Nada pendente 🎉'}</button>
     </section>
     <section class="card">
-      <div class="row"><h2>Blocos novos</h2><span class="muted">${studiedToday}/${settings.get().newBlocksPerDay} hoje</span></div>
+      <div class="row"><h2>Blocos novos</h2><span class="muted">${studiedToday}/${exam.newBlocksPerDay} hoje</span></div>
       ${plan}
       ${next.length ? next.map((b) => blockRow(b)).join('') : `<p class="muted small">${pendingGen ? `${pendingGen} bloco(s) aguardando geração na Biblioteca.` : 'Nenhum bloco pronto. Envie material na Biblioteca.'}</p>`}
     </section>
@@ -209,6 +224,8 @@ async function viewToday() {
     ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto.</p></section>` : ''}
   `, {
     lib: () => go('#/library'),
+    pickexam: pickExam,
+    scope: (el) => { settings.set({ reviewAll: el.checked }); viewToday(); },
     review: () => go('#/review'),
     errors: () => go('#/errors'),
     open: (el) => go('#/block/' + el.dataset.id),
@@ -219,20 +236,20 @@ function blockRow(b) {
   const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
   return `<button class="item" data-act="open" data-id="${b.id}">
     <span class="ico">${b.studiedAt ? '✅' : icon}</span>
-    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(lvl(), b.topic))} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo} · ~${Math.max(10, Math.round(b.words / 120))} min</span></span>
+    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo} · ~${Math.max(10, Math.round(b.words / 120))} min</span></span>
     <span class="chev">›</span></button>`;
 }
 
 // ---------- BIBLIOTECA ----------
 async function viewLibrary() {
   setNav('library');
-  const [docs, blocks] = await Promise.all([db.all('docs'), db.all('blocks')]);
+  const [docs, blocks] = await Promise.all([db.all('docs').then(mine), db.all('blocks').then(mine)]);
   const byDoc = {};
   for (const b of blocks) (byDoc[b.docId] ||= []).push(b);
   docs.sort((a, b) => b.addedAt - a.addedAt);
   const pendingAll = blocks.filter((b) => b.status === 'raw' || b.status === 'error').length;
   render(`
-    <header class="top"><h1>Biblioteca</h1></header>
+    <header class="top"><h1>Biblioteca</h1><span class="chip">${esc(exam.name)}</span></header>
     <section class="card">
       <h2>Enviar material</h2>
       <label class="lbl">Matéria</label>
@@ -250,7 +267,7 @@ async function viewLibrary() {
       const ready = bs.filter((b) => b.status === 'ready').length;
       return `<section class="card">
         <details ${docs.length <= 2 ? 'open' : ''}>
-          <summary><b>${esc(d.name)}</b><br><span class="muted small">${esc(topicName(lvl(), d.topic))} · ${bs.length} blocos · ${ready} prontos · ${done} estudados</span></summary>
+          <summary><b>${esc(d.name)}</b><br><span class="muted small">${esc(topicName(exam, d.topic))} · ${bs.length} blocos · ${ready} prontos · ${done} estudados</span></summary>
           <div class="bar"><i style="width:${bs.length ? (100 * done / bs.length) : 0}%"></i></div>
           ${bs.map(blockRow).join('')}
           <div class="row gap">
@@ -279,6 +296,7 @@ async function viewLibrary() {
 }
 
 async function handleUpload(files, topic) {
+  const examId = exam.id;
   const status = document.getElementById('up-status');
   for (const file of files) {
     try {
@@ -287,9 +305,9 @@ async function handleUpload(files, topic) {
       if (looksScanned(pages)) { toast('Esse PDF parece ser imagem escaneada, sem texto. Use um PDF com texto selecionável.', 6000); continue; }
       const parts = chunk(pages, kind);
       const now = Date.now();
-      const doc = { id: uid(), name: file.name.replace(/\.[^.]+$/, ''), topic, kind, pages: pages.length, addedAt: now };
+      const doc = { id: uid(), examId, name: file.name.replace(/\.[^.]+$/, ''), topic, kind, pages: pages.length, addedAt: now };
       const blocks = parts.map((p, i) => ({
-        id: uid(), docId: doc.id, docName: doc.name, topic, kind, order: i, createdAt: now,
+        id: uid(), examId, docId: doc.id, docName: doc.name, topic, kind, order: i, createdAt: now,
         title: `${i + 1}. ${p.guessTitle}`, text: p.text, words: p.words, pageFrom: p.pageFrom, pageTo: p.pageTo, status: 'raw',
       }));
       await db.put('docs', doc);
@@ -362,9 +380,9 @@ async function viewBlock(id) {
       ${q.options.map((o, j) => {
         let cls = '';
         if (a !== undefined) cls = j === q.correct ? 'right' : (j === a ? 'wrong' : '');
-        return `<button class="opt ${cls}" data-act="ans" data-q="${q.id}" data-j="${j}" ${a !== undefined ? 'disabled' : ''}><b>${LETTERS[j]}</b> ${esc(o)}</button>`;
+        return `<button class="opt ${cls}" data-act="ans" data-q="${q.id}" data-j="${j}" ${a !== undefined ? 'disabled' : ''}>${optLabel(q, j)}${esc(o)}</button>`;
       }).join('')}
-      ${a !== undefined ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${LETTERS[q.correct]}.`}<br>${nl(q.explanation)}</div>` : ''}
+      ${a !== undefined ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>` : ''}
     </section>`;
   };
 
@@ -441,7 +459,7 @@ function manualCardHandlers(b, refresh) {
       const back = document.getElementById('mc-back').value.trim();
       if (!front || !back) return toast('Preencha pergunta e resposta.');
       const active = !!b.studiedAt;
-      await db.put('cards', { id: uid(), blockId: b.id, topic: b.topic, type: 'qa', front, back, manual: true, active, ...newState(), due: active ? Date.now() : Infinity });
+      await db.put('cards', { id: uid(), examId: b.examId, blockId: b.id, topic: b.topic, type: 'qa', front, back, manual: true, active, ...newState(), due: active ? Date.now() : Infinity });
       toast('Card adicionado.');
       refresh();
     },
@@ -455,7 +473,7 @@ async function finishBlock(b, cards) {
     await db.put('blocks', b);
     // Cards entram na revisão: primeira aparição no dia seguinte.
     await db.putMany('cards', cards.filter((c) => !c.active).map((c) => ({ ...c, active: true, due: now + DAY * 0.8 })));
-    await db.put('log', { type: 'study', ts: now, blockId: b.id, topic: b.topic, minutes: Math.max(10, Math.round(b.words / 120)) });
+    await db.put('log', { type: 'study', ts: now, examId: b.examId, blockId: b.id, topic: b.topic, minutes: Math.max(10, Math.round(b.words / 120)) });
   }
 }
 
@@ -464,7 +482,7 @@ async function recordAnswer(q, correct, pretest = false) {
   if (!correct) { q.wrong = (q.wrong || 0) + 1; if (!pretest) q.inErrorLog = true; } else if (q.inErrorLog) q.inErrorLog = false;
   q.lastAt = Date.now();
   await db.put('questions', q);
-  await db.put('log', { type: 'question', ts: Date.now(), qid: q.id, topic: q.topic, correct, pretest });
+  await db.put('log', { type: 'question', ts: Date.now(), examId: q.examId, qid: q.id, topic: q.topic, correct, pretest });
 }
 
 // ---------- REVISÃO (FSRS) ----------
@@ -493,7 +511,7 @@ async function viewReview() {
     render(`
       <header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1><span class="chip">${deck.length} restantes</span></header>
       <section class="card flash" data-act="flip">
-        <p class="muted small">${esc(topicName(lvl(), c.topic))}${c.type === 'formula' ? ' · fórmula' : ''}</p>
+        <p class="muted small">${esc(topicName(examsById[c.examId], c.topic))}${c.type === 'formula' ? ' · fórmula' : ''}</p>
         <div class="front">${front}</div>
         ${shown ? `<hr><div class="back">${nl(c.back)}</div>` : '<p class="muted small tap">Pense na resposta e toque para ver</p>'}
       </section>
@@ -508,7 +526,7 @@ async function viewReview() {
         const now = Date.now();
         const updated = schedule(c, g, now);
         await db.put('cards', updated);
-        await db.put('log', { type: 'review', ts: now, cardId: c.id, topic: c.topic, grade: g, ms: now - t0 });
+        await db.put('log', { type: 'review', ts: now, examId: c.examId, cardId: c.id, topic: c.topic, grade: g, ms: now - t0 });
         deck.shift();
         if (updated.due - now < 20 * 60000) deck.push(updated); // reaparece nesta sessão
         done++;
@@ -524,21 +542,21 @@ async function viewReview() {
 // ---------- CADERNO DE ERROS ----------
 async function viewErrors() {
   setNav('today');
-  const qs = shuffle((await db.all('questions')).filter((q) => q.inErrorLog));
+  const qs = shuffle(mine(await db.all('questions')).filter((q) => q.inErrorLog));
   runQuiz(qs, { title: 'Caderno de erros', timed: false, onEnd: () => go('#/') });
 }
 
 // ---------- SIMULADO ----------
 async function viewMock() {
   setNav('mock');
-  const [qs, blocks, log] = await Promise.all([db.all('questions'), db.all('blocks'), db.all('log')]);
+  const [qs, blocks, log] = await Promise.all([db.all('questions').then(mine), db.all('blocks').then(mine), db.all('log').then(mine)]);
   const studied = new Set(blocks.filter((b) => b.studiedAt).map((b) => b.id));
   const pool = qs.filter((q) => studied.has(q.blockId));
   const mocks = log.filter((l) => l.type === 'mock').sort((a, b) => b.ts - a.ts).slice(0, 5);
   render(`
-    <header class="top"><h1>Simulado</h1></header>
+    <header class="top"><h1>Simulado</h1><span class="chip">${esc(exam.name)}</span></header>
     <section class="card">
-      <p>Questões dos blocos que você já estudou, sorteadas pelos pesos da prova, com cronômetro de ~90 s por questão (ritmo do Level I).</p>
+      <p>Questões dos blocos que você já estudou, sorteadas pelos pesos da prova, com cronômetro de ~${exam.secsPerQ} s por questão (ritmo da prova).</p>
       <p class="muted small">${pool.length} questões disponíveis${qs.length > pool.length ? ` (+${qs.length - pool.length} de blocos ainda não estudados)` : ''}.</p>
       <label class="lbl">Número de questões</label>
       <select id="mk-n">${[10, 20, 30, 60, 90].map((n) => `<option ${n === 20 ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -553,7 +571,7 @@ async function viewMock() {
       const n = +document.getElementById('mk-n').value;
       const src = document.getElementById('mk-all').checked ? qs : pool;
       if (!src.length) return toast('Estude alguns blocos primeiro (ou marque "incluir não estudados").');
-      runQuiz(weightedSample(src, n), { title: 'Simulado', timed: document.getElementById('mk-timed').checked, mock: true, onEnd: () => go('#/mock') });
+      runQuiz(weightedSample(src, n), { title: 'Simulado', timed: document.getElementById('mk-timed').checked, secs: exam.secsPerQ, mock: true, onEnd: () => go('#/mock') });
     },
   });
 }
@@ -563,19 +581,19 @@ function weightedSample(qs, n) {
   for (const q of qs) (byTopic[q.topic] ||= []).push(q);
   for (const t in byTopic) byTopic[t] = shuffle(byTopic[t]);
   const topics = Object.keys(byTopic);
-  const totalW = topics.reduce((a, t) => a + topicWeight(lvl(), t), 0);
+  const totalW = topics.reduce((a, t) => a + topicWeight(exam, t), 0);
   const out = [];
-  for (const t of topics) out.push(...byTopic[t].splice(0, Math.round(n * topicWeight(lvl(), t) / totalW)));
+  for (const t of topics) out.push(...byTopic[t].splice(0, Math.round(n * topicWeight(exam, t) / totalW)));
   const rest = shuffle(topics.flatMap((t) => byTopic[t]));
   while (out.length < n && rest.length) out.push(rest.pop());
   return shuffle(out).slice(0, n);
 }
 
-function runQuiz(qs, { title, timed, mock, onEnd }) {
+function runQuiz(qs, { title, timed, secs: perQ = exam.secsPerQ, mock, onEnd }) {
   if (!qs.length) { render(`<header class="top"><h1>${esc(title)}</h1></header><section class="card"><p>Nenhuma questão aqui.</p><button class="btn" data-act="end">Voltar</button></section>`, { end: onEnd }); return; }
   let i = 0;
   const answers = {};
-  const limit = qs.length * 90;
+  const limit = qs.length * perQ;
   const start = Date.now();
   let timer = null;
   const tick = () => {
@@ -594,16 +612,16 @@ function runQuiz(qs, { title, timed, mock, onEnd }) {
     const byT = {};
     for (const q of qs) { const t = (byT[q.topic] ||= { r: 0, n: 0 }); t.n++; if (answers[q.id] === q.correct) t.r++; }
     const secs = Math.round((Date.now() - start) / 1000);
-    if (mock) await db.put('log', { type: 'mock', ts: Date.now(), total: qs.length, right, secs, byTopic: byT });
+    if (mock) await db.put('log', { type: 'mock', ts: Date.now(), examId: exam.id, total: qs.length, right, secs, byTopic: byT });
     render(`
       <header class="top"><h1>${esc(title)}: resultado</h1></header>
       <section class="card hero"><h2>${right}/${qs.length} · ${Math.round(100 * right / qs.length)}%</h2>
         <p class="muted small">Tempo: ${Math.floor(secs / 60)} min ${secs % 60} s${timed ? ` (meta: ${Math.round(limit / 60)} min)` : ''}</p></section>
-      <section class="card"><h3>Por matéria</h3>${Object.entries(byT).map(([t, v]) => `<div class="row"><span class="small">${esc(topicName(lvl(), t))}</span><b>${v.r}/${v.n}</b></div><div class="bar"><i style="width:${100 * v.r / v.n}%"></i></div>`).join('')}</section>
+      <section class="card"><h3>Por matéria</h3>${Object.entries(byT).map(([t, v]) => `<div class="row"><span class="small">${esc(topicName(exam, t))}</span><b>${v.r}/${v.n}</b></div><div class="bar"><i style="width:${100 * v.r / v.n}%"></i></div>`).join('')}</section>
       <section class="card"><h3>Correção</h3>${qs.map((q, k) => {
         const a = answers[q.id];
         return `<details class="mini"><summary>${a === q.correct ? '✅' : '❌'} ${k + 1}. ${esc(q.stem.slice(0, 90))}${q.stem.length > 90 ? '…' : ''}</summary>
-          <p class="stem">${nl(q.stem)}</p>${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : (j === a ? 'wrong' : '')}"><b>${LETTERS[j]}</b> ${esc(o)}</div>`).join('')}
+          <p class="stem">${nl(q.stem)}</p>${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : (j === a ? 'wrong' : '')}">${optLabel(q, j)}${esc(o)}</div>`).join('')}
           <div class="expl">${nl(q.explanation)}</div></details>`;
       }).join('')}</section>
       <button class="btn primary wide" data-act="end">Concluir</button>
@@ -617,14 +635,14 @@ function runQuiz(qs, { title, timed, mock, onEnd }) {
     render(`
       <header class="top"><button class="back" data-act="quit">‹</button><h1 class="sm">${esc(title)} · ${i + 1}/${qs.length}</h1>${timed ? '<span class="chip" id="clock"></span>' : ''}</header>
       <section class="card q">
-        <p class="muted small">${esc(topicName(lvl(), q.topic))}</p>
+        <p class="muted small">${esc(topicName(exam, q.topic))}</p>
         <p class="stem">${nl(q.stem)}</p>
         ${q.options.map((o, j) => {
           let cls = a === j ? 'sel' : '';
           if (reveal) cls = j === q.correct ? 'right' : (j === a ? 'wrong' : '');
-          return `<button class="opt ${cls}" data-act="ans" data-j="${j}" ${reveal ? 'disabled' : ''}><b>${LETTERS[j]}</b> ${esc(o)}</button>`;
+          return `<button class="opt ${cls}" data-act="ans" data-j="${j}" ${reveal ? 'disabled' : ''}>${optLabel(q, j)}${esc(o)}</button>`;
         }).join('')}
-        ${reveal ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${LETTERS[q.correct]}.`}<br>${nl(q.explanation)}</div>` : ''}
+        ${reveal ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>` : ''}
       </section>
       <div class="row gap">
         <button class="btn" data-act="prev" ${i === 0 ? 'disabled' : ''}>‹ Anterior</button>
@@ -649,12 +667,12 @@ function runQuiz(qs, { title, timed, mock, onEnd }) {
 // ---------- PROGRESSO ----------
 async function viewProgress() {
   setNav('progress');
-  const [blocks, cards, log, st] = await Promise.all([db.all('blocks'), db.all('cards'), db.all('log'), streak()]);
+  const [blocks, cards, log, st] = await Promise.all([db.all('blocks').then(mine), db.all('cards').then(mine), db.all('log').then(mine), streak()]);
   const now = Date.now();
   const minutes = log.filter((l) => l.type === 'study').reduce((a, l) => a + (l.minutes || 0), 0)
     + Math.round(log.filter((l) => l.type === 'review').reduce((a, l) => a + Math.min(l.ms || 0, 120000), 0) / 60000);
   const qlog = log.filter((l) => l.type === 'question' && !l.pretest);
-  const rows = topicList(lvl()).map(([code, name, w]) => {
+  const rows = exam.topics.map(({ code, name, weight: w }) => {
     const bs = blocks.filter((b) => b.topic === code);
     const studied = bs.filter((b) => b.studiedAt).length;
     const rc = cards.filter((c) => c.topic === code && c.active && c.state !== 'new');
@@ -670,7 +688,7 @@ async function viewProgress() {
   const max = Math.max(1, ...last14);
   const pct = (x) => (x === null ? '–' : Math.round(100 * x) + '%');
   render(`
-    <header class="top"><h1>Progresso</h1></header>
+    <header class="top"><h1>Progresso</h1><span class="chip">${esc(exam.name)}</span></header>
     <section class="card stats">
       <div><b>${blocks.filter((b) => b.studiedAt).length}/${blocks.length}</b><span>blocos</span></div>
       <div><b>${Math.round(minutes / 60 * 10) / 10} h</b><span>estudadas</span></div>
@@ -703,20 +721,17 @@ async function viewSettings() {
       <p class="muted small">Crie em console.anthropic.com → API Keys. Fica salva só neste aparelho.</p>
       <label class="lbl">Modelo</label>
       <select id="s-model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <label class="lbl">Idioma do conteúdo gerado</label>
-      <select id="s-lang"><option value="en" ${s.lang === 'en' ? 'selected' : ''}>Inglês (idioma da prova)</option><option value="pt" ${s.lang === 'pt' ? 'selected' : ''}>Português, com termos em inglês</option></select>
       <div class="row gap"><button class="btn" data-act="test">Testar chave</button></div>
     </section>
-    <section class="card">
-      <h2>Prova</h2>
-      <label class="lbl">Nível</label>
-      <select id="s-level">${['I', 'II', 'III'].map((l) => `<option ${l === s.level ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <label class="lbl">Data da prova</label>
-      <input id="s-date" type="date" value="${esc(s.examDate)}">
-      <label class="lbl">Blocos novos por dia</label>
-      <input id="s-new" type="number" min="1" max="20" value="${s.newBlocksPerDay}">
-    </section>
     <button class="btn primary wide" data-act="save">Salvar</button>
+    <section class="card">
+      <h2>Prova ativa</h2>
+      ${exam ? `${examPicker()}
+      <p class="muted small">${exam.topics.length} matérias · ${exam.format === 'tf' ? 'certo/errado' : `${exam.options} alternativas`} · ${exam.secsPerQ} s/questão${exam.examDate ? ` · prova em ${esc(new Date(exam.examDate + 'T12:00:00').toLocaleDateString('pt-BR'))}` : ''}</p>
+      <div class="row gap"><button class="btn" data-act="editexam">Editar prova</button><button class="btn" data-act="newexam">Nova prova</button></div>`
+      : '<button class="btn" data-act="newexam">Criar prova</button>'}
+      <p class="muted small">Idioma do conteúdo, data da prova, blocos por dia e formato das questões são definidos em cada prova.</p>
+    </section>
     <section class="card">
       <h2>Dados</h2>
       <p class="small">Armazenamento: ${persisted ? '🔒 protegido' : '⚠️ não protegido (instale na Tela de Início)'}${est ? ` · ${(est.usage / 1048576).toFixed(1)} MB usados` : ''}</p>
@@ -731,10 +746,6 @@ async function viewSettings() {
       settings.set({
         apiKey: document.getElementById('s-key').value.trim(),
         model: document.getElementById('s-model').value,
-        lang: document.getElementById('s-lang').value,
-        level: document.getElementById('s-level').value,
-        examDate: document.getElementById('s-date').value,
-        newBlocksPerDay: Math.max(1, +document.getElementById('s-new').value || 2),
       });
       toast('Salvo.');
     },
@@ -744,6 +755,9 @@ async function viewSettings() {
       try { const m = await testKey(); toast('Chave OK ✅ (' + m + ')'); } catch (e) { toast(e.message, 5000); }
       el.disabled = false; el.textContent = 'Testar chave';
     },
+    pickexam: pickExam,
+    editexam: () => go('#/exam/' + exam.id),
+    newexam: () => go('#/exam/new'),
     export: exportBackup,
     import: (el) => importBackup(el.files[0]),
     wipe: async () => {
@@ -756,14 +770,14 @@ async function viewSettings() {
 }
 
 async function exportBackup() {
-  const data = { app: 'cfa-study', version: 1, exportedAt: new Date().toISOString(), settings: { ...settings.get(), apiKey: '' } };
+  const data = { app: 'cfa-study', version: 2, exportedAt: new Date().toISOString(), settings: { ...settings.get(), apiKey: '' } };
   for (const st of db.stores) data[st] = await db.all(st);
   // Infinity não existe em JSON: cards inativos usam due = null.
   data.cards = data.cards.map((c) => ({ ...c, due: Number.isFinite(c.due) ? c.due : null }));
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], `cfa-study-backup-${dayKey(Date.now())}.json`, { type: 'application/json' });
+  const file = new File([blob], `estudos-backup-${dayKey(Date.now())}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Backup CFA Study' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: 'Backup Estudos' }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -776,6 +790,7 @@ async function importBackup(file) {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
+    // "cfa-study" é o identificador interno do formato (mantido para aceitar backups antigos, version 1, sem provas).
     if (data.app !== 'cfa-study') throw new Error('Arquivo não é um backup deste app.');
     if (!confirm('Importar substitui todos os dados atuais. Continuar?')) return;
     for (const st of db.stores) {
@@ -786,9 +801,156 @@ async function importBackup(file) {
     }
     const { apiKey } = settings.get();
     settings.set({ ...data.settings, apiKey });
+    await migrate();
     toast('Backup importado.');
     go('#/');
   } catch (e) { toast('Erro ao importar: ' + e.message, 5000); }
+}
+
+// ---------- PROVA (criar / editar) ----------
+const fmtValue = (e) => (e.format === 'tf' ? 'tf' : String(e.options));
+const topicsText = (e) => e.topics.map((t) => `${t.code} | ${t.name} | ${t.weight}`).join('\n');
+
+// Uma matéria por linha: "CÓDIGO | Nome | Peso" (ou "Nome | Peso"; o código é gerado).
+function parseTopics(txt) {
+  const out = [];
+  for (const line of txt.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    let p = line.split('|').map((x) => x.trim());
+    let weight = 0;
+    if (p.length > 1 && /^\d+([.,]\d+)?%?$/.test(p[p.length - 1])) weight = parseFloat(p.pop().replace(',', '.'));
+    let [code, name] = p.length > 1 ? p : ['', p[0]];
+    if (!name) continue;
+    code = (code || name.normalize('NFD').replace(/[^A-Za-z0-9 ]/g, '').split(/\s+/).map((w) => w[0]).join('') || 'T').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'T';
+    let c = code;
+    for (let k = 2; out.some((t) => t.code === c); k++) c = code + k;
+    out.push({ code: c, name, weight: weight || 5 });
+  }
+  return out;
+}
+
+async function viewExam(id) {
+  setNav('settings');
+  const editing = id && id !== 'new' ? examsById[id] : null;
+  const first = !exams.length;
+  const back = () => (first ? null : history.back());
+  const header = (title) => `<header class="top">${first ? '' : '<button class="back" data-act="back">‹</button>'}<h1 class="sm">${esc(title)}</h1></header>`;
+
+  const pick = () => render(`
+    ${header(first ? 'Qual é a sua prova?' : 'Nova prova')}
+    <section class="card">
+      ${first ? '<p>Escolha um modelo pronto ou monte a sua. Dá para estudar para várias provas em paralelo.</p>' : ''}
+      ${['I', 'II', 'III'].map((l) => `<button class="item" data-act="tpl" data-t="${l}"><span class="grow"><b>CFA Level ${l}</b><br><span class="muted small">Modelo pronto: matérias e pesos do CFA, 3 alternativas</span></span><span class="chev">›</span></button>`).join('')}
+      <button class="item" data-act="tpl" data-t="custom"><span class="grow"><b>Prova personalizada</b><br><span class="muted small">Do zero: você define matérias, pesos e formato</span></span><span class="chev">›</span></button>
+      <button class="item" data-act="tpl" data-t="ai"><span class="grow"><b>Criar com IA</b><br><span class="muted small">Cole o edital ou a ementa; a IA sugere matérias e pesos para você revisar</span></span><span class="chev">›</span></button>
+    </section>`, {
+    back,
+    tpl: (el) => {
+      const t = el.dataset.t;
+      if (t === 'ai') return aiStep();
+      form(t === 'custom' ? blankExam() : cfaExam(t));
+    },
+  });
+
+  const aiStep = () => render(`
+    ${header('Criar com IA')}
+    <section class="card">
+      <label class="lbl">Edital, ementa ou conteúdo programático</label>
+      <textarea id="ex-syl" rows="12" placeholder="Cole aqui o texto do edital (matérias, número de questões, tempo de prova, banca…)"></textarea>
+      <p class="muted small">Só este texto vai para a IA. Você revisa tudo antes de salvar.</p>
+      <button class="btn primary" data-act="suggest">Sugerir com IA</button>
+    </section>`, {
+    back: pick,
+    suggest: async (el) => {
+      const txt = document.getElementById('ex-syl').value.trim();
+      if (txt.length < 30) return toast('Cole o texto do edital primeiro.');
+      el.disabled = true; el.textContent = 'Analisando…';
+      try {
+        const sp = await suggestExam(txt);
+        const tf = sp.format === 'tf';
+        form({
+          ...blankExam(), name: String(sp.name || '').slice(0, 80),
+          topics: parseTopics((sp.topics || []).map((t) => `${t.code} | ${String(t.name).replace(/\|/g, '/')} | ${+t.weight || 5}`).join('\n')),
+          format: tf ? 'tf' : 'mcq', options: tf ? 2 : Math.min(5, Math.max(2, +sp.options || 4)),
+          secsPerQ: Math.min(600, Math.max(20, +sp.secs_per_question || 120)),
+          lang: LANGS.some((l) => l[0] === sp.lang) ? sp.lang : 'pt', style: String(sp.style || ''),
+        }, 'Sugestão da IA: revise nome, matérias e pesos antes de salvar.');
+      } catch (e) { toast(e.message, 5000); el.disabled = false; el.textContent = 'Sugerir com IA'; }
+    },
+  });
+
+  const form = (d, note = '') => render(`
+    ${header(editing ? 'Editar prova' : 'Nova prova')}
+    ${note ? `<section class="card"><p class="small">✨ ${esc(note)}</p></section>` : ''}
+    <section class="card">
+      <label class="lbl">Nome</label>
+      <input id="ex-name" value="${esc(d.name)}" placeholder="Ex.: OAB 1ª fase">
+      <label class="lbl">Matérias: uma por linha, "CÓDIGO | Nome | Peso %"</label>
+      <textarea id="ex-topics" rows="8" placeholder="CIV | Direito Civil | 15&#10;PEN | Direito Penal | 10">${esc(topicsText(d))}</textarea>
+      ${editing ? '<p class="muted small">Mudar um código desliga os materiais já enviados daquela matéria.</p>' : ''}
+      <label class="lbl">Formato das questões</label>
+      <select id="ex-fmt">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${fmtValue(d) === String(n) ? 'selected' : ''}>Múltipla escolha: ${n} alternativas</option>`).join('')}
+        <option value="tf" ${fmtValue(d) === 'tf' ? 'selected' : ''}>Certo / errado</option></select>
+      <label class="lbl">Segundos por questão no simulado</label>
+      <input id="ex-secs" type="number" min="10" max="900" value="${+d.secsPerQ || 120}">
+      <label class="lbl">Idioma do conteúdo gerado</label>
+      <select id="ex-lang">${LANGS.map(([v, l]) => `<option value="${v}" ${v === d.lang ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="lbl">Data da prova</label>
+      <input id="ex-date" type="date" value="${esc(d.examDate)}">
+      <label class="lbl">Blocos novos por dia</label>
+      <input id="ex-new" type="number" min="1" max="20" value="${+d.newBlocksPerDay || 2}">
+      <label class="lbl">Estilo, banca e observações (vai para a IA)</label>
+      <textarea id="ex-style" rows="3" placeholder="Ex.: banca FGV, enunciados longos, cobra jurisprudência do STJ">${esc(d.style)}</textarea>
+    </section>
+    <button class="btn primary wide" data-act="save">Salvar prova</button>
+    ${editing ? '<button class="btn small danger wide" data-act="delexam">Excluir prova e todo o material dela</button>' : ''}
+  `, {
+    back: editing ? back : pick,
+    save: async () => {
+      const val = (k) => document.getElementById(k).value;
+      const name = val('ex-name').trim();
+      const topics = parseTopics(val('ex-topics'));
+      if (!name) return toast('Dê um nome à prova.');
+      if (!topics.length) return toast('Cadastre pelo menos uma matéria.');
+      const f = val('ex-fmt');
+      const ex = {
+        ...d, id: d.id || uid(), createdAt: d.createdAt || Date.now(), name, topics,
+        format: f === 'tf' ? 'tf' : 'mcq', options: f === 'tf' ? 2 : +f,
+        secsPerQ: Math.max(10, +val('ex-secs') || 120), lang: val('ex-lang'), examDate: val('ex-date'),
+        newBlocksPerDay: Math.max(1, +val('ex-new') || 2), style: val('ex-style').trim(),
+      };
+      await db.put('exams', ex);
+      settings.set({ activeExam: ex.id });
+      toast('Prova salva.');
+      go('#/');
+    },
+    delexam: async () => {
+      if (!confirm(`Excluir "${d.name}" com todos os materiais, cards, questões e histórico dela? Isso não tem volta.`)) return;
+      for (const st of ['docs', 'blocks', 'cards', 'questions', 'log']) await db.delMany(st, (await db.all(st)).filter((r) => r.examId === d.id).map((r) => r.id));
+      await db.del('exams', d.id);
+      settings.set({ activeExam: '' });
+      toast('Prova excluída.');
+      go('#/');
+    },
+  });
+
+  if (editing) form({ ...editing }); else pick();
+}
+
+// ---------- Migração: dados sem prova (versão 1 ou backup antigo) vão para "CFA Level <nível>" ----------
+async function migrate() {
+  const list = await db.all('exams');
+  const orphans = {};
+  for (const st of ['docs', 'blocks', 'cards', 'questions', 'log']) orphans[st] = (await db.all(st)).filter((r) => !r.examId);
+  const has = Object.values(orphans).some((a) => a.length);
+  if (!has && (list.length || !legacySettings())) return;
+  const s = settings.get();
+  let target = list.find((e) => e.id === s.activeExam) || list[0];
+  if (!target) {
+    target = { ...cfaExam(s.level, { lang: s.lang === 'pt' ? 'pt' : 'en', examDate: s.examDate || '', newBlocksPerDay: +s.newBlocksPerDay || 2 }), id: uid(), createdAt: Date.now() };
+    await db.put('exams', target);
+  }
+  for (const [st, rows] of Object.entries(orphans)) if (rows.length) await db.putMany(st, rows.map((r) => ({ ...r, examId: target.id })));
+  if (!list.some((e) => e.id === s.activeExam)) settings.set({ activeExam: target.id });
 }
 
 // ---------- Roteador ----------
@@ -800,7 +962,12 @@ async function route() {
   const [, name = '', arg] = (location.hash || '#/').split('/');
   view.name = name || 'today';
   try {
-    if (name === 'library') await viewLibrary();
+    exams = (await db.all('exams')).sort((a, b) => a.createdAt - b.createdAt);
+    examsById = Object.fromEntries(exams.map((e) => [e.id, e]));
+    exam = examsById[settings.get().activeExam] || exams[0] || null;
+    if (name === 'exam') await viewExam(arg);
+    else if (!exam && name !== 'settings') await viewExam('new'); // primeira vez: escolher a prova
+    else if (name === 'library') await viewLibrary();
     else if (name === 'block') await viewBlock(arg);
     else if (name === 'review') await viewReview();
     else if (name === 'errors') await viewErrors();
@@ -818,6 +985,7 @@ window.addEventListener('hashchange', route);
 queue.listeners.add(() => { if (view.name === 'library' || view.name === 'today') route(); });
 
 (async function init() {
+  await migrate();
   // Blocos que estavam sendo gerados quando o app fechou voltam para a fila.
   const stuck = await db.byIndex('blocks', 'status', 'generating');
   for (const b of stuck) { b.status = 'queued'; await db.put('blocks', b); }

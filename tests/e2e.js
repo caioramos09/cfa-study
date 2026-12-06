@@ -1,4 +1,4 @@
-// Teste de ponta a ponta (iPhone simulado, IA simulada). Rodar: node tests/e2e.js  (requer playwright)
+// Teste de ponta a ponta (iPhone simulado, IA simulada). Rodar: OUT_DIR=<pasta> node tests/e2e.js  (requer playwright)
 const { chromium, devices } = require('playwright');
 const path = require('path');
 const http = require('http');
@@ -13,14 +13,27 @@ const srv = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
 }).listen(8765);
 
-const gen = {
+const fails = [];
+const check = (ok, msg) => { console.log((ok ? '✔ ' : '✘ ') + msg); if (!ok) fails.push(msg); };
+
+const mkGen = (n) => ({
   title: 'Time Value of Money', los: ['calculate the present value of a cash flow'],
   summary: ['PV = FV/(1+r)^n', 'Higher rates lower PV'], key_concepts: [{ term: 'Discount rate', explanation: 'Rate used to discount.' }],
   formulas: [{ name: 'PV', formula: 'PV = FV / (1 + r)^N', variables: 'r = rate, N = periods' }],
   exam_traps: ['Mixing annual and periodic rates'], mnemonic: 'Money today > money tomorrow', recall_prompt: 'Explain why PV falls when r rises.',
   cards: [{ type: 'qa', front: 'What happens to PV when r rises?', back: 'It falls.' }, { type: 'cloze', front: 'PV = FV / (1 + r)^____', back: 'N' }, { type: 'formula', front: 'PV of 110 in 1y at 10%?', back: '100' }],
-  mcqs: [0, 1, 2, 3].map((i) => ({ stem: `Q${i}: PV of 110 in one year at 10% is closest to:`, options: ['90.9', '100.0', '121.0'], correct: 1, explanation: '110/1.1 = 100.', difficulty: 'easy' })),
-};
+  mcqs: [0, 1, 2, 3].map((i) => ({ stem: `Q${i}: PV of 110 in one year at 10% is closest to:`, options: ['90.9', '100.0', '121.0', '99.0', '110.0'].slice(0, n), correct: 1, explanation: '110/1.1 = 100.', difficulty: 'easy' })),
+});
+const tfGen = { ...mkGen(3), mcqs: [true, false, true, false].map((a, i) => ({ stem: `Afirmação ${i}: <b>o PV cai quando a taxa sobe</b>.`, answer: a, explanation: 'Explicação.', difficulty: 'easy' })) };
+const spec = { name: 'TRF Analista', topics: [{ code: 'adm', name: 'Direito Administrativo', weight: 60 }, { code: 'CONST', name: 'Direito Constitucional', weight: 40 }], format: 'tf', options: 2, secs_per_question: 150, lang: 'pt', style: 'Banca Cebraspe' };
+function answerFor(body) {
+  const sc = body.output_config?.format?.schema;
+  if (!sc) return 'OK';
+  if (sc.properties.topics) return JSON.stringify(spec);
+  if (sc.properties.mcqs.items.properties.answer) return JSON.stringify(tfGen);
+  const n = +((body.system.match(/exactly (\d) options/) || [])[1] || 3);
+  return JSON.stringify(mkGen(n));
+}
 function sse(text) {
   const ev = (t, d) => `event: ${t}\ndata: ${JSON.stringify(d)}\n\n`;
   return ev('message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 1 } } })
@@ -39,7 +52,7 @@ function sse(text) {
   for (let i = 1; i <= 12; i++) html += `<div style="page-break-after:always"><h2>${i % 4 === 1 ? 'LEARNING MODULE ' + i : 'Section ' + i}</h2><p>${para.repeat(40)}</p><small>© CFA Institute. For candidate use only.</small></div>`;
   await p0.setContent(html); await p0.pdf({ path: path.join(OUT, 'sample.pdf') }); await p0.close();
 
-  const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], acceptDownloads: true });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
@@ -49,73 +62,119 @@ function sse(text) {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     const body = JSON.parse(route.request().postData());
     apiBodies.push({ url: route.request().url(), headers: route.request().headers(), body });
-    const text = body.output_config?.format ? JSON.stringify(gen) : 'OK';
-    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' }, body: sse(text) });
+    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' }, body: sse(answerFor(body)) });
   });
+  await page.route('http://localhost:8765/seed', (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>seed</title>' }));
   page.on('dialog', (d) => d.accept());
+  const idb = (fn, arg) => page.evaluate(async ([src, a]) => {
+    const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });
+    const d = req.result;
+    const all = (st) => new Promise((r) => { const q = d.transaction(st).objectStore(st).getAll(); q.onsuccess = () => r(q.result); });
+    const put = (st, rows) => new Promise((r) => { const t = d.transaction(st, 'readwrite'); for (const x of rows) t.objectStore(st).put(x); t.oncomplete = r; });
+    try { return await (0, eval)(src)(all, put, a); } finally { d.close(); }
+  }, [fn.toString(), arg]);
+  const dueAllNow = () => idb(async (all, put) => put('cards', (await all('cards')).filter((c) => c.active).map((c) => ({ ...c, due: Date.now() - 1000 }))));
+
+  // ---- 1. Dados antigos (versão 1, sem provas) ----
+  await page.goto('http://localhost:8765/seed');
+  await page.evaluate(async () => {
+    localStorage.setItem('cfa-settings', JSON.stringify({ apiKey: 'sk-ant-test', model: 'claude-opus-5-5', lang: 'en', level: 'II', examDate: '2027-05-20', newBlocksPerDay: 3, theme: 'auto' }));
+    const req = indexedDB.open('cfa-study', 1);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      const mk = (n, ix, ai) => { const st = d.createObjectStore(n, { keyPath: 'id', autoIncrement: !!ai }); for (const i of ix) st.createIndex(i, i); };
+      mk('docs', []); mk('blocks', ['docId', 'topic', 'status']); mk('cards', ['blockId', 'topic', 'due']); mk('questions', ['blockId', 'topic']); mk('log', ['ts'], true);
+    };
+    await new Promise((r) => { req.onsuccess = r; });
+    const d = req.result; const t = d.transaction(['docs', 'blocks', 'cards', 'questions', 'log'], 'readwrite');
+    const now = Date.now(), st = { state: 'review', s: 3, d: 5, reps: 2, lapses: 0, last: now - 3 * 86400000 };
+    t.objectStore('docs').put({ id: 'd-old', name: 'Ethics reading', topic: 'ETH', kind: 'pdf', pages: 5, addedAt: now - 9e6 });
+    t.objectStore('blocks').put({ id: 'b-old', docId: 'd-old', docName: 'Ethics reading', topic: 'ETH', kind: 'pdf', order: 0, createdAt: now - 9e6, title: 'Old ethics block', text: 'Standard I(A).', words: 1500, pageFrom: 1, pageTo: 5, status: 'ready', studiedAt: now - 86400000, lesson: { los: [], summary: ['Know the Code'], key_concepts: [], formulas: [], exam_traps: [], mnemonic: '', recall_prompt: 'Explain.' } });
+    for (const i of [1, 2]) t.objectStore('cards').put({ id: 'c-old' + i, blockId: 'b-old', topic: 'ETH', type: 'qa', front: 'Old card ' + i, back: 'Back', active: true, ...st, due: now - 1000 });
+    for (const i of [1, 2, 3]) t.objectStore('questions').put({ id: 'q-old' + i, blockId: 'b-old', topic: 'ETH', stem: 'Old Q' + i, options: ['a', 'b', 'c'], correct: 0, explanation: 'x', difficulty: 'easy', attempts: 1, wrong: 1, inErrorLog: i === 1 });
+    t.objectStore('log').put({ type: 'study', ts: now - 86400000, blockId: 'b-old', topic: 'ETH', minutes: 12 });
+    await new Promise((r) => { t.oncomplete = r; }); d.close();
+  });
   await page.goto('http://localhost:8765/');
   await page.waitForSelector('h1');
+  await page.waitForTimeout(300);
+  const mig = await idb(async (all) => {
+    const ex = await all('exams'); const out = { exams: ex };
+    for (const st of ['docs', 'blocks', 'cards', 'questions', 'log']) out[st] = (await all(st)).every((r) => r.examId === ex[0]?.id);
+    return out;
+  });
+  const cfa = mig.exams[0];
+  check(mig.exams.length === 1 && cfa.name === 'CFA Level II' && cfa.examDate === '2027-05-20' && cfa.newBlocksPerDay === 3 && cfa.lang === 'en' && cfa.options === 3 && cfa.secsPerQ === 90, 'migração cria "CFA Level II" com as configurações antigas');
+  check(['docs', 'blocks', 'cards', 'questions', 'log'].every((k) => mig[k]), 'migração: todos os registros ganharam examId');
+  check((await page.textContent('.big')).trim() === '2', 'migração: revisões antigas aparecem em Hoje');
+  check((await page.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'CFA Level II', 'seletor de prova no topo de Hoje');
   await page.screenshot({ path: path.join(OUT, '1-today.png') });
 
+  // ---- 2. Fluxo existente (CFA) ----
   await page.click('#nav a[data-tab=settings]');
   await page.waitForSelector('#s-key');
-  await page.fill('#s-key', 'sk-ant-test');
-  await page.fill('#s-date', '2027-05-20');
+  check((await page.inputValue('#s-key')) === 'sk-ant-test', 'chave da API preservada');
   await page.click('[data-act=save]');
   await page.click('[data-act=test]');
   await page.waitForTimeout(1000);
   console.log('toast after test:', await page.textContent('#toast'));
 
-  await page.click('#nav a[data-tab=library]');
-  await page.waitForSelector('#up-topic');
-  await page.selectOption('#up-topic', 'QM');
-  await page.setInputFiles('#up-file', path.join(OUT, 'sample.pdf'));
-  await page.waitForFunction(() => document.querySelectorAll('.item').length > 0 && ![...document.querySelectorAll('.ico')].some((e) => /⏳|⚙️|⚪/.test(e.textContent)), null, { timeout: 30000 });
-  await page.waitForTimeout(500);
+  const studyFirst = async (label) => {
+    await page.click('.item');
+    await page.waitForSelector('.steps');
+    await page.screenshot({ path: path.join(OUT, `${label}-pretest.png`), fullPage: true });
+    const opts = await page.locator('.q').nth(0).locator('.opt').allTextContents();
+    await page.locator('.q').nth(0).locator('.opt').nth(0).click();
+    await page.locator('.q').nth(1).locator('.opt').nth(1).click();
+    await page.click('[data-act=next]');
+    await page.click('[data-act=next]');
+    await page.fill('#recall', 'PV falls when rates rise');
+    await page.click('[data-act=compare]');
+    await page.click('[data-act=next]');
+    await page.locator('.q').nth(0).locator('.opt').nth(1).click();
+    await page.locator('.q').nth(1).locator('.opt').nth(0).click();
+    await page.screenshot({ path: path.join(OUT, `${label}-quiz.png`), fullPage: true });
+    await page.click('[data-act=next]');
+    console.log('done:', (await page.textContent('.hero')).replace(/\s+/g, ' ').trim());
+    return opts;
+  };
+  const upload = async (topic) => {
+    await page.click('#nav a[data-tab=library]');
+    await page.waitForSelector('#up-topic');
+    await page.selectOption('#up-topic', topic);
+    await page.setInputFiles('#up-file', path.join(OUT, 'sample.pdf'));
+    await page.waitForFunction(() => document.querySelectorAll('.item').length > 0 && ![...document.querySelectorAll('.ico')].some((e) => /⏳|⚙️|⚪/.test(e.textContent)), null, { timeout: 30000 });
+    await page.waitForTimeout(500);
+  };
+
+  await upload('QM');
   console.log('blocks:', await page.$$eval('.item b', (els) => els.map((e) => e.textContent)));
+  check((await page.$$('details')).length === 2, 'Biblioteca CFA: material antigo + novo');
   await page.screenshot({ path: path.join(OUT, '2-library.png'), fullPage: true });
+  const cfaOpts = await studyFirst('3-cfa');
+  check(cfaOpts.length === 3 && cfaOpts[2].startsWith('C'), 'CFA: 3 alternativas A/B/C');
 
-  await page.click('.item');
-  await page.waitForSelector('.steps');
-  await page.screenshot({ path: path.join(OUT, '3-pretest.png'), fullPage: true });
-  await page.locator('.q').nth(0).locator('.opt').nth(0).click();
-  await page.locator('.q').nth(1).locator('.opt').nth(1).click();
-  await page.click('[data-act=next]');
-  await page.screenshot({ path: path.join(OUT, '4-lesson.png'), fullPage: true });
-  await page.click('[data-act=next]');
-  await page.fill('#recall', 'PV falls when rates rise');
-  await page.click('[data-act=compare]');
-  await page.click('[data-act=next]');
-  await page.locator('.q').nth(0).locator('.opt').nth(1).click();
-  await page.locator('.q').nth(1).locator('.opt').nth(2).click();
-  await page.click('[data-act=next]');
-  console.log('done:', await page.textContent('.hero'));
-
-  await page.evaluate(async () => {
-    const req = indexedDB.open('cfa-study');
-    await new Promise((r) => { req.onsuccess = r; });
-    const db = req.result; const tx = db.transaction('cards', 'readwrite'); const st = tx.objectStore('cards');
-    const all = await new Promise((r) => { const q = st.getAll(); q.onsuccess = () => r(q.result); });
-    for (const c of all) if (c.active) { c.due = Date.now() - 1000; st.put(c); }
-    await new Promise((r) => { tx.oncomplete = r; });
-  });
+  await dueAllNow();
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('[data-act=review]');
   console.log('today review count:', await page.textContent('.big'));
-  await page.screenshot({ path: path.join(OUT, '5-today2.png'), fullPage: true });
   await page.click('[data-act=review]');
   const muts = await page.evaluate(() => new Promise(r => { let n=0; const o=new MutationObserver(()=>n++); o.observe(document.getElementById('app'),{childList:true}); setTimeout(()=>{o.disconnect(); r(n)},1500); }));
-  console.log('re-renders in 1.5s:', muts, await page.evaluate(()=>location.hash));
+  check(muts <= 1, `revisão não fica re-renderizando (${muts})`);
   await page.click('.flash');
   await page.screenshot({ path: path.join(OUT, '6-review.png') });
   for (let i = 0; i < 10; i++) { if (!(await page.locator('[data-act=grade][data-g="3"]').count())) break; await page.locator('[data-act=grade][data-g="3"]').click(); await page.waitForSelector('.grade', { state: 'detached' }); if (await page.locator('.flash').count()) await page.locator('.flash').click(); }
-  console.log('review end:', (await page.textContent('main')).trim().slice(0, 80));
+  console.log('review end:', (await page.textContent('main')).replace(/\s+/g, ' ').trim().slice(0, 80));
 
   await page.click('#nav a[data-tab=mock]');
   await page.waitForSelector('#mk-n');
+  check((await page.textContent('main')).includes('~90 s por questão'), 'simulado CFA: 90 s por questão');
   await page.selectOption('#mk-n', '10');
   await page.click('[data-act=start]');
   await page.waitForSelector('.opt');
+  const nq = +(await page.textContent('h1')).match(/\/(\d+)/)[1];
+  const clk = (await page.textContent('#clock')).split(':').map(Number);
+  check(Math.abs(clk[0] * 60 + clk[1] - nq * 90) <= 2, `cronômetro = ${nq} × 90 s`);
   await page.screenshot({ path: path.join(OUT, '7-mock.png') });
   for (let i = 0; i < 12; i++) {
     await page.locator('.opt').nth(i % 3).click();
@@ -128,13 +187,124 @@ function sse(text) {
   await page.screenshot({ path: path.join(OUT, '8-progress.png'), fullPage: true });
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('h1');
-  console.log('error log present:', !!(await page.$('[data-act=errors]')));
+  check(!!(await page.$('[data-act=errors]')), 'caderno de erros presente');
 
-  const b = apiBodies.find((x) => x.body.output_config?.format);
-  console.log('api calls:', apiBodies.length, 'url:', b.url, 'model:', b.body.model, 'fallbacks:', b.body.fallbacks, 'beta hdr:', b.headers['anthropic-beta'], 'browser hdr:', b.headers['anthropic-dangerous-direct-browser-access']);
-  console.log('source chars sent:', b.body.messages[0].content.length, 'footer stripped:', !b.body.messages[0].content.includes('CFA Institute. For'));
+  const cfaBody = apiBodies.find((x) => x.body.output_config?.format);
+  console.log('api url:', cfaBody.url, 'model:', cfaBody.body.model, 'fallbacks:', cfaBody.body.fallbacks, 'beta hdr:', cfaBody.headers['anthropic-beta'], 'browser hdr:', cfaBody.headers['anthropic-dangerous-direct-browser-access'], 'effort:', cfaBody.body.output_config.effort);
+  const aiSrc = fs.readFileSync(path.join(ROOT, 'js/ai.js'), 'utf8');
+  check(cfaBody.body.system === aiSrc.split('const CFA_SYSTEM = `')[1].split('`;')[0], 'CFA: prompt de sistema = texto CFA original, sem acréscimos');
+  const um = cfaBody.body.messages[0].content;
+  check(um.startsWith('CFA Level II — topic: Quantitative Methods.') && um.endsWith('Write all output in English (the exam language).'), 'CFA: mensagem com nível, matéria e idioma');
+  check(!um.includes('CFA Institute. For'), 'rodapé removido do texto');
+
+  // ---- 3. Prova personalizada com 4 alternativas ----
+  await page.selectOption('.exam-pick', '__new');
+  await page.waitForSelector('[data-t=custom]');
+  await page.click('[data-t=custom]');
+  await page.fill('#ex-name', 'OAB 1ª fase');
+  await page.fill('#ex-topics', 'CIV | Direito Civil | 60\nDireito Penal | 40');
+  await page.selectOption('#ex-fmt', '4');
+  await page.fill('#ex-secs', '180');
+  await page.selectOption('#ex-lang', 'pt');
+  await page.fill('#ex-style', 'Banca FGV <script>x</script>');
+  await page.screenshot({ path: path.join(OUT, '9-exam-form.png'), fullPage: true });
+  await page.click('[data-act=save]');
+  await page.waitForSelector('[data-act=review]');
+  check((await page.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'OAB 1ª fase', 'nova prova vira a ativa');
+  const oab = (await idb(async (all) => all('exams'))).find((e) => e.name === 'OAB 1ª fase');
+  check(oab.topics.length === 2 && oab.topics[1].code === 'DP' && oab.topics[1].weight === 40 && oab.options === 4 && oab.secsPerQ === 180, 'matérias e formato salvos (código gerado: DP)');
+  await page.click('#nav a[data-tab=library]');
+  await page.waitForSelector('#up-topic');
+  check((await page.$$('details')).length === 0, 'Biblioteca filtra pela prova ativa (vazia)');
+  await upload('CIV');
+  const oabOpts = await studyFirst('10-oab');
+  check(oabOpts.length === 4 && oabOpts[3].startsWith('D'), 'OAB: 4 alternativas A-D');
+  const oabBody = apiBodies.filter((x) => x.body.output_config?.format).pop();
+  check(oabBody.body.system.includes('exam "OAB 1ª fase"') && oabBody.body.system.includes('exactly 4 options (A, B, C, D)') && oabBody.body.system.includes('Banca FGV'), 'OAB: prompt montado a partir da prova');
+  check(oabBody.body.messages[0].content.startsWith('OAB 1ª fase — topic: Direito Civil.') && oabBody.body.messages[0].content.endsWith('Write all output in Brazilian Portuguese.'), 'OAB: matéria e idioma na mensagem');
+  await page.click('#nav a[data-tab=mock]');
+  await page.waitForSelector('#mk-n');
+  check((await page.textContent('main')).includes('~180 s por questão'), 'simulado usa segundos da prova');
+
+  // ---- 4. Prova certo/errado criada com IA ----
+  await page.goto('http://localhost:8765/#/exam/new');
+  await page.waitForSelector('[data-t=ai]');
+  await page.click('[data-t=ai]');
+  await page.fill('#ex-syl', 'Edital TRF: Direito Administrativo (60 itens), Direito Constitucional (40 itens). Itens certo/errado. Banca Cebraspe.');
+  await page.click('[data-act=suggest]');
+  await page.waitForSelector('#ex-name');
+  check((await page.inputValue('#ex-name')) === 'TRF Analista' && (await page.inputValue('#ex-fmt')) === 'tf' && (await page.inputValue('#ex-topics')).startsWith('ADM | Direito Administrativo | 60'), 'IA sugere nome, matérias e formato para revisão');
+  const specBody = apiBodies.filter((x) => x.body.output_config?.format).pop();
+  check(specBody.body.messages[0].content.includes('Cebraspe') && specBody.body.output_config.effort === 'medium', 'edital enviado com structured output');
+  await page.fill('#ex-name', 'TRF Analista (revisado)');
+  await page.click('[data-act=save]');
+  await page.waitForSelector('[data-act=review]');
+  await upload('ADM');
+  const tfOpts = await studyFirst('11-tf');
+  check(tfOpts.join('|') === 'Certo|Errado', 'certo/errado: opções sem letras');
+  check((await page.$$eval('.stem b', (e) => e.length)) === 0, 'texto da IA escapado (sem HTML injetado)');
+  const tfBody = apiBodies.filter((x) => x.body.output_config?.format).pop();
+  check(!!tfBody.body.output_config.format.schema.properties.mcqs.items.properties.answer && tfBody.body.system.includes('certo/errado'), 'certo/errado: schema e prompt próprios');
+
+  // ---- 5. Troca de prova ativa e escopo da revisão ----
+  await dueAllNow();
+  await page.goto('http://localhost:8765/#/');
+  await page.waitForSelector('.exam-pick');
+  await page.selectOption('.exam-pick', { label: 'CFA Level II' });
+  await page.waitForFunction(() => document.querySelector('.exam-pick').selectedOptions[0].textContent === 'CFA Level II');
+  const only = +(await page.textContent('.big'));
+  await page.check('#rv-all');
+  await page.waitForFunction((n) => +document.querySelector('.big').textContent !== n, only);
+  const all = +(await page.textContent('.big'));
+  check(all > only && only > 0, `revisão: só esta prova (${only}) < todas (${all})`);
+  await page.uncheck('#rv-all');
+  await page.screenshot({ path: path.join(OUT, '12-today-multi.png'), fullPage: true });
+  await page.click('#nav a[data-tab=library]');
+  await page.waitForSelector('#up-topic');
+  check((await page.$$('details')).length === 2 && !(await page.textContent('main')).includes('Direito'), 'troca de prova: Biblioteca mostra só o CFA');
+  await page.click('#nav a[data-tab=progress]');
+  await page.waitForSelector('.stats');
+  check((await page.textContent('main')).includes('Quantitative Methods') && !(await page.textContent('main')).includes('Direito'), 'Progresso filtra pela prova ativa');
+
+  // ---- 6. Backup: exportar (v2) e importar v1 e v2 ----
+  await page.click('#nav a[data-tab=settings]');
+  await page.waitForSelector('[data-act=export]');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
+  const bk = path.join(OUT, 'backup-v2.json'); await dl.saveAs(bk);
+  const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
+  check(bj.version === 2 && bj.exams.length === 3 && !bj.settings.apiKey, 'backup v2 inclui as provas e não inclui a chave');
+  const v1 = path.join(OUT, 'backup-v1.json');
+  fs.writeFileSync(v1, JSON.stringify({ app: 'cfa-study', version: 1, settings: { lang: 'pt', level: 'I', examDate: '', newBlocksPerDay: 2, model: 'claude-opus-5-5', theme: 'auto' },
+    docs: [{ id: 'dv1', name: 'Doc v1', topic: 'FSA', kind: 'pdf', pages: 2, addedAt: 1 }], blocks: [{ id: 'bv1', docId: 'dv1', docName: 'Doc v1', topic: 'FSA', kind: 'pdf', order: 0, createdAt: 1, title: 'Bloco v1', text: 't', words: 100, pageFrom: 1, pageTo: 2, status: 'raw' }],
+    cards: [], questions: [], log: [] }));
+  await page.setInputFiles('input[data-change=import]', v1);
+  await page.waitForSelector('[data-act=review]');
+  const after1 = await idb(async (all) => ({ exams: await all('exams'), blocks: await all('blocks') }));
+  check(after1.exams.length === 1 && after1.exams[0].name === 'CFA Level I' && after1.exams[0].lang === 'pt' && after1.blocks[0].examId === after1.exams[0].id, 'importa backup v1: vira "CFA Level I"');
+  await page.click('#nav a[data-tab=settings]');
+  await page.waitForSelector('[data-act=export]');
+  await page.setInputFiles('input[data-change=import]', bk);
+  await page.waitForSelector('[data-act=review]');
+  check((await idb(async (all) => all('exams'))).length === 3 && (await page.$$eval('.exam-pick option', (o) => o.length)) === 4, 'importa backup v2: 3 provas de volta');
+
+  // ---- 7. Instalação nova: escolher a prova ----
+  const p2 = await ctx.browser().newContext({ ...devices['iPhone 13'] }).then((c) => c.newPage());
+  p2.on('pageerror', (e) => errors.push('pageerror(p2): ' + e.message));
+  p2.on('console', (m) => { if (m.type() === 'error') errors.push('console(p2): ' + m.text()); });
+  await p2.goto('http://localhost:8765/');
+  await p2.waitForSelector('[data-t=custom]');
+  check((await p2.textContent('h1')) === 'Qual é a sua prova?', 'instalação nova abre a escolha da prova');
+  await p2.click('[data-t=I]'); await p2.click('[data-act=save]');
+  await p2.waitForSelector('.exam-pick');
+  check((await p2.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'CFA Level I', 'modelo CFA Level I criado');
+  check((await p2.title()) === 'Estudos', 'título do app: Estudos');
+
   const sw = await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()));
-  console.log('sw registered:', sw);
+  check(sw, 'service worker registrado');
+  console.log('api calls:', apiBodies.length);
   console.log('ERRORS:', errors);
+  if (errors.length) fails.push('erros no console');
+  console.log(fails.length ? `FALHOU: ${fails.length}` : 'OK: tudo passou');
   await browser.close(); srv.close();
+  process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
