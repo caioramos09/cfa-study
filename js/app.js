@@ -147,9 +147,27 @@ async function streak() {
   return n;
 }
 
-// Escolhe os próximos blocos: prioriza matérias de maior peso e menor cobertura.
+// Desempenho por matéria: retenção média estimada (FSRS) e acerto em questões (sem pré-teste).
+async function topicPerf() {
+  const [cards, log] = await Promise.all([db.all('cards').then(mine), db.all('log').then(mine)]);
+  const now = Date.now();
+  const perf = {};
+  for (const t of exam.topics) {
+    const rc = cards.filter((c) => c.topic === t.code && c.active && c.state !== 'new');
+    const ql = log.filter((l) => l.type === 'question' && !l.pretest && l.topic === t.code);
+    const ret = rc.length ? rc.reduce((a, c) => a + retrievability(c, now), 0) / rc.length : null;
+    const acc = ql.length ? ql.filter((l) => l.correct).length / ql.length : null;
+    const known = [ret, acc].filter((x) => x !== null);
+    perf[t.code] = { ret, acc, score: known.length ? known.reduce((a, x) => a + x, 0) / known.length : null };
+  }
+  return perf;
+}
+
+// Escolhe os próximos blocos: prioridade = peso × (1 − cobertura) × fraqueza.
+// Fraqueza vai de 1 (domina a matéria) a 2 (não lembra nada); matéria sem dados conta 1,5.
+const weakness = (p) => (p?.score == null ? 1.5 : 2 - p.score);
 async function nextBlocks(n) {
-  const blocks = mine(await db.all('blocks'));
+  const [blocks, perf] = await Promise.all([db.all('blocks').then(mine), topicPerf()]);
   const byTopic = {};
   for (const b of blocks) (byTopic[b.topic] ||= []).push(b);
   const pick = [];
@@ -157,12 +175,20 @@ async function nextBlocks(n) {
     const pending = bs.filter((b) => b.status === 'ready' && !b.studiedAt).sort((a, b) => a.createdAt - b.createdAt || a.order - b.order);
     return { t, pending, studied: bs.filter((b) => b.studiedAt).length, total: bs.length };
   });
+  const prio = (s) => topicWeight(exam, s.t) * (1 - s.studied / s.total) * weakness(perf[s.t]);
   while (pick.length < n) {
     const cand = state.filter((s) => s.pending.length);
     if (!cand.length) break;
-    cand.sort((a, b) => topicWeight(exam, b.t) * (1 - b.studied / b.total) - topicWeight(exam, a.t) * (1 - a.studied / a.total));
+    cand.sort((a, b) => prio(b) - prio(a));
     const s = cand[0];
-    pick.push(s.pending.shift());
+    const p = perf[s.t];
+    const pct = (x) => Math.round(100 * x) + '%';
+    let why;
+    if (p?.score != null && p.score < 0.7) why = `Matéria fraca: ${[p.ret != null ? `retenção ${pct(p.ret)}` : '', p.acc != null ? `acerto ${pct(p.acc)}` : ''].filter(Boolean).join(' · ')}`;
+    else if (!s.studied) why = 'Matéria ainda não iniciada';
+    else if (cand.length > 1 && cand.every((c) => topicWeight(exam, c.t) <= topicWeight(exam, s.t))) why = `Maior peso na prova (${topicWeight(exam, s.t)}%)`;
+    else why = `Peso ${topicWeight(exam, s.t)}% · cobertura ${pct(s.studied / s.total)}`;
+    pick.push({ ...s.pending.shift(), why });
     s.studied++;
   }
   return pick;
@@ -232,11 +258,11 @@ async function viewToday() {
   });
 }
 
-function blockRow(b) {
+function blockRow(b) { // b.why: motivo da sugestão (só na tela Hoje)
   const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
   return `<button class="item" data-act="open" data-id="${b.id}">
     <span class="ico">${b.studiedAt ? '✅' : icon}</span>
-    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo} · ~${Math.max(10, Math.round(b.words / 120))} min</span></span>
+    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo} · ~${Math.max(10, Math.round(b.words / 120))} min</span>${b.why ? `<br><span class="why small">💡 ${esc(b.why)}</span>` : ''}</span>
     <span class="chev">›</span></button>`;
 }
 

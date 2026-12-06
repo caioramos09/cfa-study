@@ -82,13 +82,13 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Migração automática: dados antigos viram a prova "CFA Level <nível>" com as configurações anteriores (inclusive backups antigos importados)
 - 🟢 Marca do app: "Estudos" (o repositório continua `cfa-study`, porque o endereço do Pages depende dele)
 
-### Fase 2: Preparação para a prova 🟡 (adiantada)
+### Fase 2: Preparação para a prova 🟢
 - 🟢 Plano automático: data da prova → blocos por dia (fecha tudo 3 semanas antes da prova)
 - 🟢 Priorização pelos pesos do exame × cobertura por matéria
 - 🟢 Simulado cronometrado (90 s/questão), com resultado por matéria
 - 🟢 Caderno de erros
 - 🟢 Painel de progresso: cobertura, retenção, acerto, sequência de dias, horas
-- ⚪ Priorizar também pela retenção/acerto (hoje é só peso × cobertura)
+- 🟢 Priorização: peso × (1 − cobertura) × fraqueza (retenção FSRS + acerto da matéria), com o motivo da sugestão na tela Hoje
 
 ### Fase 3: Refinos 🟡
 - 🟢 Criar cards manualmente (também funciona sem IA)
@@ -103,7 +103,11 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 
 ---
 
-## Decisões (Fase 1.5)
+## Decisões
+
+**Diretriz geral:** o app é para uso pessoal. Tudo simples: sem backend, sem contas, sem complexidade pensando em outros usuários. Ela desempata as escolhas abaixo.
+
+### Fase 1.5
 | Decisão | Escolha |
 |---|---|
 | Instalação nova (sem dados) | Abre a tela "Qual é a sua prova?" em vez de criar o CFA automaticamente |
@@ -113,6 +117,11 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 | Sequência de dias (🔥) | Continua global (hábito de estudo); o resto do Progresso é por prova |
 | Excluir prova | Apaga também materiais, cards, questões e histórico dela (com confirmação) |
 | Identificador do backup | Continua `app: "cfa-study"` (formato interno), `version: 2`; aceita `version: 1` |
+
+### Fases 2 e 3
+| Decisão | Escolha |
+|---|---|
+| Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
 Teste automatizado (`tests/e2e.js`) num iPhone 13 simulado (Chromium), com a IA simulada (sem gastar API):
@@ -140,3 +149,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Escopo ampliado: o sistema serve para qualquer prova, com o CFA como primeiro caso. Nova Fase 1.5. |
 | 06/12/2026 | App no ar no GitHub Pages e aberto no iPhone. |
 | 06/12/2026 | Fase 1.5 concluída: provas configuráveis (modelos CFA, personalizada, criada com IA), várias provas em paralelo, migração automática, app renomeado para "Estudos". |
+| 06/12/2026 | Fase 2 concluída: blocos novos priorizados também pela fraqueza na matéria, com o motivo na tela Hoje. |

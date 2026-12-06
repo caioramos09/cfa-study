@@ -154,6 +154,11 @@ function sse(text) {
   const cfaOpts = await studyFirst('3-cfa');
   check(cfaOpts.length === 3 && cfaOpts[2].startsWith('C'), 'CFA: 3 alternativas A/B/C');
 
+  await page.goto('http://localhost:8765/#/');
+  await page.waitForSelector('[data-act=review]');
+  const why = await page.$$eval('.why', (e) => e.map((x) => x.textContent));
+  check(why.length > 0 && why[0].includes('Matéria fraca: acerto 50%'), `Hoje mostra o motivo da sugestão (${why[0]})`);
+  await page.screenshot({ path: path.join(OUT, '5-today-why.png'), fullPage: true });
   await dueAllNow();
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('[data-act=review]');

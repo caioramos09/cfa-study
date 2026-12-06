@@ -124,3 +124,4 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 .exam-pick { margin: 0; font-weight: 600; }
+.why { color: var(--accent); }
