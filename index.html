@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>CFA Study</title>
+  <meta name="theme-color" content="#0f2a4a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CFA Study">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="vendor/jszip.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <main id="app"><p class="muted" style="padding:2rem">Carregando…</p></main>
+  <nav id="nav">
+    <a href="#/" data-tab="today"><span>◎</span>Hoje</a>
+    <a href="#/library" data-tab="library"><span>▤</span>Biblioteca</a>
+    <a href="#/mock" data-tab="mock"><span>◷</span>Simulado</a>
+    <a href="#/progress" data-tab="progress"><span>▲</span>Progresso</a>
+    <a href="#/settings" data-tab="settings"><span>⚙</span>Ajustes</a>
+  </nav>
+  <div id="toast" role="status"></div>
+</body>
+</html>

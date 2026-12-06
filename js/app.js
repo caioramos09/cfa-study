@@ -1,0 +1,828 @@
+import { db, uid, settings } from './db.js';
+import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
+import { extract, chunk, looksScanned } from './ingest.js';
+import { generateBlock, testKey, MODELS } from './ai.js';
+import { topicList, topicName, topicWeight } from './topics.js';
+
+const $app = document.getElementById('app');
+const DAY = 86400000;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nl = (s) => esc(s).replace(/\n/g, '<br>');
+const LETTERS = ['A', 'B', 'C', 'D', 'E'];
+const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const dayKey = (ts) => new Date(ts).toLocaleDateString('sv');
+const lvl = () => settings.get().level;
+
+let handlers = {};
+let view = { name: '', cleanup: null };
+
+// ---------- Utilidades de interface ----------
+function toast(msg, ms = 2600) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function render(html, h = {}) {
+  handlers = h;
+  $app.innerHTML = html;
+  window.scrollTo(0, 0);
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = handlers[el.dataset.act];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-change]');
+  if (el && handlers[el.dataset.change]) handlers[el.dataset.change](el, e);
+});
+
+function setNav(name) {
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
+}
+
+const topicOptions = (sel) => topicList(lvl()).map(([c, n]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
+
+// ---------- Fila de geração por IA ----------
+const queue = {
+  running: false,
+  current: null,
+  listeners: new Set(),
+  notify() { this.listeners.forEach((f) => f()); },
+  async add(blockIds) {
+    for (const id of blockIds) {
+      const b = await db.get('blocks', id);
+      if (b && (b.status === 'raw' || b.status === 'error')) { b.status = 'queued'; b.error = ''; await db.put('blocks', b); }
+    }
+    this.run();
+  },
+  async run() {
+    if (this.running) return;
+    if (!settings.get().apiKey) { toast('Configure a chave da API em Ajustes para gerar o conteúdo.'); return; }
+    this.running = true;
+    let lock = null;
+    try { lock = await navigator.wakeLock?.request('screen'); } catch { /* sem wake lock */ }
+    try {
+      for (;;) {
+        const next = (await db.byIndex('blocks', 'status', 'queued')).sort((a, b) => a.createdAt - b.createdAt || a.order - b.order)[0];
+        if (!next) break;
+        this.current = next.id;
+        next.status = 'generating';
+        await db.put('blocks', next);
+        this.notify();
+        try {
+          const { data } = await generateBlock(next, lvl());
+          await saveGenerated(next, data);
+        } catch (e) {
+          next.status = 'error';
+          next.error = e.message;
+          await db.put('blocks', next);
+          if (/chave|Configure|Limite|conexão/i.test(e.message)) { toast(e.message, 5000); break; }
+        }
+        this.notify();
+      }
+    } finally {
+      this.running = false;
+      this.current = null;
+      lock?.release?.();
+      this.notify();
+    }
+  },
+};
+
+async function saveGenerated(block, data) {
+  const now = Date.now();
+  block.title = data.title || block.title;
+  block.lesson = {
+    los: data.los, summary: data.summary, key_concepts: data.key_concepts, formulas: data.formulas,
+    exam_traps: data.exam_traps, mnemonic: data.mnemonic, recall_prompt: data.recall_prompt,
+  };
+  block.status = 'ready';
+  block.generatedAt = now;
+  const oldCards = await db.byIndex('cards', 'blockId', block.id);
+  const oldQs = await db.byIndex('questions', 'blockId', block.id);
+  await db.delMany('cards', oldCards.filter((c) => !c.manual).map((c) => c.id));
+  await db.delMany('questions', oldQs.map((q) => q.id));
+  await db.putMany('cards', (data.cards || []).map((c) => ({
+    id: uid(), blockId: block.id, topic: block.topic, type: c.type, front: c.front, back: c.back,
+    active: false, ...newState(), due: Infinity,
+  })));
+  await db.putMany('questions', (data.mcqs || []).map((q) => ({
+    id: uid(), blockId: block.id, topic: block.topic, stem: q.stem, options: q.options, correct: q.correct,
+    explanation: q.explanation, difficulty: q.difficulty, attempts: 0, wrong: 0, inErrorLog: false,
+  })));
+  await db.put('blocks', block);
+}
+
+// ---------- Consultas comuns ----------
+async function dueCards() {
+  const now = Date.now();
+  return (await db.all('cards')).filter((c) => c.active && c.due <= now);
+}
+
+async function streak() {
+  const log = await db.all('log');
+  const days = new Set(log.filter((l) => l.type === 'review' || l.type === 'study').map((l) => dayKey(l.ts)));
+  let n = 0;
+  let d = new Date();
+  if (!days.has(dayKey(d))) d = new Date(Date.now() - DAY);
+  while (days.has(dayKey(d))) { n++; d = new Date(d.getTime() - DAY); }
+  return n;
+}
+
+// Escolhe os próximos blocos: prioriza matérias de maior peso e menor cobertura.
+async function nextBlocks(n) {
+  const blocks = await db.all('blocks');
+  const byTopic = {};
+  for (const b of blocks) (byTopic[b.topic] ||= []).push(b);
+  const pick = [];
+  const state = Object.entries(byTopic).map(([t, bs]) => {
+    const pending = bs.filter((b) => b.status === 'ready' && !b.studiedAt).sort((a, b) => a.createdAt - b.createdAt || a.order - b.order);
+    return { t, pending, studied: bs.filter((b) => b.studiedAt).length, total: bs.length };
+  });
+  while (pick.length < n) {
+    const cand = state.filter((s) => s.pending.length);
+    if (!cand.length) break;
+    cand.sort((a, b) => topicWeight(lvl(), b.t) * (1 - b.studied / b.total) - topicWeight(lvl(), a.t) * (1 - a.studied / a.total));
+    const s = cand[0];
+    pick.push(s.pending.shift());
+    s.studied++;
+  }
+  return pick;
+}
+
+function daysToExam() {
+  const d = settings.get().examDate;
+  if (!d) return null;
+  return Math.ceil((new Date(d + 'T12:00:00') - Date.now()) / DAY);
+}
+
+// ---------- HOJE ----------
+async function viewToday() {
+  setNav('today');
+  const [due, blocks, questions, st, next] = await Promise.all([dueCards(), db.all('blocks'), db.all('questions'), streak(), nextBlocks(settings.get().newBlocksPerDay)]);
+  const today = dayKey(Date.now());
+  const studiedToday = blocks.filter((b) => b.studiedAt && dayKey(b.studiedAt) === today).length;
+  const errors = questions.filter((q) => q.inErrorLog).length;
+  const pendingGen = blocks.filter((b) => ['raw', 'queued', 'generating', 'error'].includes(b.status)).length;
+  const dte = daysToExam();
+  const remaining = blocks.filter((b) => !b.studiedAt).length;
+  let plan = '';
+  if (dte !== null && dte > 0) {
+    const studyDays = Math.max(1, dte - 21); // últimas 3 semanas: só revisão e simulados
+    const perDay = Math.ceil(remaining / studyDays);
+    plan = `<p class="muted small">Faltam ${remaining} blocos. Para fechar tudo 3 semanas antes da prova: <b>${perDay} bloco(s)/dia</b>.${perDay > settings.get().newBlocksPerDay ? ' Considere aumentar a meta em Ajustes.' : ''}</p>`;
+  }
+  const hello = blocks.length === 0;
+  render(`
+    <header class="top">
+      <h1>Hoje</h1>
+      <div class="chips">
+        ${dte !== null ? `<span class="chip">${dte > 0 ? `${dte} dias p/ prova` : 'Dia da prova!'}</span>` : ''}
+        <span class="chip">🔥 ${st} dia(s)</span>
+      </div>
+    </header>
+    ${hello ? `
+      <section class="card hero">
+        <h2>Comece pela Biblioteca</h2>
+        <p>Envie um PDF ou slides do currículo. O app divide tudo em blocos de ~15 min e gera micro-aula, flashcards e questões no estilo CFA.</p>
+        <button class="btn primary" data-act="lib">Enviar material</button>
+        ${!settings.get().apiKey ? '<p class="muted small">Antes, coloque sua chave da API do Claude em Ajustes.</p>' : ''}
+      </section>` : ''}
+    <section class="card">
+      <div class="row"><h2>Revisões</h2><span class="big">${due.length}</span></div>
+      <p class="muted small">Cards no ponto ideal de revisão, misturando matérias.</p>
+      <button class="btn primary" data-act="review" ${due.length ? '' : 'disabled'}>${due.length ? 'Revisar agora' : 'Nada pendente 🎉'}</button>
+    </section>
+    <section class="card">
+      <div class="row"><h2>Blocos novos</h2><span class="muted">${studiedToday}/${settings.get().newBlocksPerDay} hoje</span></div>
+      ${plan}
+      ${next.length ? next.map((b) => blockRow(b)).join('') : `<p class="muted small">${pendingGen ? `${pendingGen} bloco(s) aguardando geração na Biblioteca.` : 'Nenhum bloco pronto. Envie material na Biblioteca.'}</p>`}
+    </section>
+    ${errors ? `<section class="card"><div class="row"><h2>Caderno de erros</h2><span class="big">${errors}</span></div>
+      <button class="btn" data-act="errors">Refazer questões erradas</button></section>` : ''}
+    ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto.</p></section>` : ''}
+  `, {
+    lib: () => go('#/library'),
+    review: () => go('#/review'),
+    errors: () => go('#/errors'),
+    open: (el) => go('#/block/' + el.dataset.id),
+  });
+}
+
+function blockRow(b) {
+  const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
+  return `<button class="item" data-act="open" data-id="${b.id}">
+    <span class="ico">${b.studiedAt ? '✅' : icon}</span>
+    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(lvl(), b.topic))} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo} · ~${Math.max(10, Math.round(b.words / 120))} min</span></span>
+    <span class="chev">›</span></button>`;
+}
+
+// ---------- BIBLIOTECA ----------
+async function viewLibrary() {
+  setNav('library');
+  const [docs, blocks] = await Promise.all([db.all('docs'), db.all('blocks')]);
+  const byDoc = {};
+  for (const b of blocks) (byDoc[b.docId] ||= []).push(b);
+  docs.sort((a, b) => b.addedAt - a.addedAt);
+  const pendingAll = blocks.filter((b) => b.status === 'raw' || b.status === 'error').length;
+  render(`
+    <header class="top"><h1>Biblioteca</h1></header>
+    <section class="card">
+      <h2>Enviar material</h2>
+      <label class="lbl">Matéria</label>
+      <select id="up-topic">${topicOptions('')}</select>
+      <label class="btn primary file">Escolher PDF / PPTX / TXT
+        <input type="file" id="up-file" accept=".pdf,.pptx,.txt,.md,application/pdf" multiple data-change="upload" hidden>
+      </label>
+      <p class="muted small">O arquivo é lido no próprio aparelho. Só o texto de cada bloco vai para a IA na hora de gerar.</p>
+      <div id="up-status"></div>
+    </section>
+    ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p><button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
+    ${docs.map((d) => {
+      const bs = (byDoc[d.id] || []).sort((a, b) => a.order - b.order);
+      const done = bs.filter((b) => b.studiedAt).length;
+      const ready = bs.filter((b) => b.status === 'ready').length;
+      return `<section class="card">
+        <details ${docs.length <= 2 ? 'open' : ''}>
+          <summary><b>${esc(d.name)}</b><br><span class="muted small">${esc(topicName(lvl(), d.topic))} · ${bs.length} blocos · ${ready} prontos · ${done} estudados</span></summary>
+          <div class="bar"><i style="width:${bs.length ? (100 * done / bs.length) : 0}%"></i></div>
+          ${bs.map(blockRow).join('')}
+          <div class="row gap">
+            ${bs.some((b) => b.status === 'raw' || b.status === 'error') ? `<button class="btn small" data-act="gendoc" data-id="${d.id}">Gerar pendentes</button>` : ''}
+            <button class="btn small danger" data-act="deldoc" data-id="${d.id}">Excluir</button>
+          </div>
+        </details></section>`;
+    }).join('')}
+  `, {
+    upload: (el) => handleUpload([...el.files], document.getElementById('up-topic').value),
+    open: (el) => go('#/block/' + el.dataset.id),
+    genall: async () => { await queue.add(blocks.filter((b) => b.status === 'raw' || b.status === 'error').map((b) => b.id)); viewLibrary(); },
+    gendoc: async (el) => { await queue.add((byDoc[el.dataset.id] || []).filter((b) => b.status === 'raw' || b.status === 'error').map((b) => b.id)); viewLibrary(); },
+    deldoc: async (el) => {
+      if (!confirm('Excluir este material, seus blocos, cards e questões?')) return;
+      const bs = byDoc[el.dataset.id] || [];
+      for (const b of bs) {
+        await db.delMany('cards', (await db.byIndex('cards', 'blockId', b.id)).map((c) => c.id));
+        await db.delMany('questions', (await db.byIndex('questions', 'blockId', b.id)).map((q) => q.id));
+      }
+      await db.delMany('blocks', bs.map((b) => b.id));
+      await db.del('docs', el.dataset.id);
+      viewLibrary();
+    },
+  });
+}
+
+async function handleUpload(files, topic) {
+  const status = document.getElementById('up-status');
+  for (const file of files) {
+    try {
+      status.innerHTML = `<p class="small">Lendo ${esc(file.name)}…</p>`;
+      const { kind, pages } = await extract(file, (p) => { status.innerHTML = `<p class="small">Lendo ${esc(file.name)}… ${Math.round(p * 100)}%</p>`; });
+      if (looksScanned(pages)) { toast('Esse PDF parece ser imagem escaneada, sem texto. Use um PDF com texto selecionável.', 6000); continue; }
+      const parts = chunk(pages, kind);
+      const now = Date.now();
+      const doc = { id: uid(), name: file.name.replace(/\.[^.]+$/, ''), topic, kind, pages: pages.length, addedAt: now };
+      const blocks = parts.map((p, i) => ({
+        id: uid(), docId: doc.id, docName: doc.name, topic, kind, order: i, createdAt: now,
+        title: `${i + 1}. ${p.guessTitle}`, text: p.text, words: p.words, pageFrom: p.pageFrom, pageTo: p.pageTo, status: 'raw',
+      }));
+      await db.put('docs', doc);
+      await db.putMany('blocks', blocks);
+      toast(`${file.name}: ${blocks.length} blocos criados.`);
+      if (settings.get().apiKey && confirm(`Gerar agora o conteúdo dos ${blocks.length} blocos de "${doc.name}"? (usa a API do Claude)`)) {
+        await queue.add(blocks.map((b) => b.id));
+      }
+    } catch (e) {
+      console.error(e);
+      toast('Erro ao ler ' + file.name + ': ' + e.message, 6000);
+    }
+  }
+  if (view.name === 'library') viewLibrary();
+}
+
+// ---------- BLOCO (fluxo de estudo) ----------
+async function viewBlock(id) {
+  setNav('library');
+  const b = await db.get('blocks', id);
+  if (!b) return go('#/library');
+  const [qs, cards] = await Promise.all([db.byIndex('questions', 'blockId', id), db.byIndex('cards', 'blockId', id)]);
+
+  if (b.status !== 'ready') {
+    render(`
+      <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
+      <section class="card">
+        ${b.status === 'error' ? `<p class="warn">⚠️ ${esc(b.error)}</p>` : ''}
+        ${b.status === 'queued' || b.status === 'generating' ? '<p>⚙️ Na fila de geração… mantenha o app aberto.</p>' : `<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
+        <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
+      </section>
+      ${manualCardsSection(cards)}
+      <section class="card"><h2>Texto original</h2><div class="src">${nl(b.text)}</div></section>
+    `, {
+      back: () => history.back(),
+      gen: async () => { await queue.add([id]); viewBlock(id); },
+      read: async () => { await finishBlock(b, cards); viewBlock(id); },
+      ...manualCardHandlers(b, () => viewBlock(id)),
+    });
+    if (b.status === 'queued' || b.status === 'generating') {
+      const f = () => { if (location.hash === '#/block/' + id) viewBlock(id); };
+      queue.listeners.add(f);
+      view.cleanup = () => queue.listeners.delete(f);
+    }
+    return;
+  }
+
+  // Fluxo: pré-teste → micro-aula → recordação livre → quiz → fim.
+  const L = b.lesson;
+  const qsShuffled = shuffle(qs);
+  const pre = qsShuffled.slice(0, Math.min(2, Math.max(0, qs.length - 2)));
+  const post = qsShuffled.slice(pre.length);
+  let step = b.studiedAt ? 'lesson' : (pre.length ? 'pre' : 'lesson');
+  const answers = {};
+
+  const lessonHtml = () => `
+    ${L.los?.length ? `<section class="card"><h3>LOS</h3><ul>${L.los.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+    <section class="card"><h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>
+    ${L.key_concepts?.length ? `<section class="card"><h3>Conceitos-chave</h3><dl>${L.key_concepts.map((k) => `<dt>${esc(k.term)}</dt><dd>${esc(k.explanation)}</dd>`).join('')}</dl></section>` : ''}
+    ${L.formulas?.length ? `<section class="card"><h3>Fórmulas</h3>${L.formulas.map((f) => `<div class="formula"><b>${esc(f.name)}</b><code>${esc(f.formula)}</code><span class="muted small">${esc(f.variables)}</span></div>`).join('')}</section>` : ''}
+    ${L.exam_traps?.length ? `<section class="card trap"><h3>Pegadinhas de prova</h3><ul>${L.exam_traps.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+    ${L.mnemonic ? `<section class="card"><h3>Para lembrar</h3><p>${esc(L.mnemonic)}</p></section>` : ''}
+    <details class="card"><summary>Texto original (${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo})</summary><div class="src">${nl(b.text)}</div></details>`;
+
+  const qHtml = (q, i, phase) => {
+    const a = answers[q.id];
+    return `<section class="card q">
+      <p class="muted small">${phase === 'pre' ? 'Pré-teste: chute sem medo, errar antes de estudar ajuda a fixar' : `Questão ${i + 1}`}</p>
+      <p class="stem">${nl(q.stem)}</p>
+      ${q.options.map((o, j) => {
+        let cls = '';
+        if (a !== undefined) cls = j === q.correct ? 'right' : (j === a ? 'wrong' : '');
+        return `<button class="opt ${cls}" data-act="ans" data-q="${q.id}" data-j="${j}" ${a !== undefined ? 'disabled' : ''}><b>${LETTERS[j]}</b> ${esc(o)}</button>`;
+      }).join('')}
+      ${a !== undefined ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${LETTERS[q.correct]}.`}<br>${nl(q.explanation)}</div>` : ''}
+    </section>`;
+  };
+
+  const steps = ['pre', 'lesson', 'recall', 'quiz', 'done'].filter((s) => s !== 'pre' || pre.length).filter((s) => s !== 'quiz' || post.length);
+  const draw = () => {
+    const idx = steps.indexOf(step);
+    const progress = `<div class="steps">${steps.map((s, i) => `<i class="${i <= idx ? 'on' : ''}"></i>`).join('')}</div>`;
+    let body = '';
+    let nextLabel = 'Continuar';
+    if (step === 'pre') { body = pre.map((q, i) => qHtml(q, i, 'pre')).join(''); nextLabel = 'Ir para a micro-aula'; }
+    if (step === 'lesson') { body = lessonHtml(); nextLabel = b.studiedAt ? 'Refazer recordação e quiz' : 'Já li: testar memória'; }
+    if (step === 'recall') {
+      body = `<section class="card"><h3>Recordação livre</h3>
+        <p>${esc(L.recall_prompt || 'Explique com suas palavras o que acabou de estudar.')}</p>
+        <textarea id="recall" rows="7" placeholder="Escreva (ou dite) tudo o que lembrar, sem consultar."></textarea>
+        <p class="muted small">Puxar da memória fixa muito mais do que reler. Depois compare com o resumo.</p>
+        <button class="btn" data-act="compare">Comparar com o essencial</button>
+        <div id="cmp"></div></section>`;
+      nextLabel = post.length ? 'Ir para o quiz' : 'Concluir bloco';
+    }
+    if (step === 'quiz') { body = post.map((q, i) => qHtml(q, i, 'quiz')).join(''); nextLabel = 'Concluir bloco'; }
+    if (step === 'done') {
+      const all = [...pre, ...post];
+      const right = all.filter((q) => answers[q.id] === q.correct).length;
+      body = `<section class="card hero"><h2>Bloco concluído ✅</h2>
+        <p>${all.length ? `Acertos: <b>${right}/${all.length}</b>. ` : ''}${cards.length} cards entraram na sua revisão espaçada.</p>
+        <p class="muted small">A primeira revisão aparece amanhã. É ela que segura o conteúdo.</p>
+        <button class="btn primary" data-act="home">Voltar para Hoje</button></section>`;
+    }
+    render(`
+      <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
+      ${progress}${body}
+      ${step !== 'done' ? `<button class="btn primary wide" data-act="next">${nextLabel}</button>` : ''}
+      ${step === 'lesson' ? manualCardsSection(cards) : ''}
+      ${step === 'lesson' ? '<button class="btn small wide" data-act="regen">Gerar de novo com IA</button>' : ''}
+    `, {
+      back: () => history.back(),
+      home: () => go('#/'),
+      ans: async (el) => {
+        const q = [...pre, ...post].find((x) => x.id === el.dataset.q);
+        answers[q.id] = +el.dataset.j;
+        await recordAnswer(q, answers[q.id] === q.correct, step === 'pre');
+        draw();
+      },
+      compare: () => {
+        document.getElementById('cmp').innerHTML = `<h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+          <p class="muted small">O que você não lembrou é exatamente o que mais precisa revisar.</p>`;
+      },
+      next: async () => {
+        const i = steps.indexOf(step);
+        step = steps[i + 1];
+        if (step === 'done') await finishBlock(b, cards);
+        draw();
+      },
+      regen: async () => { if (confirm('Gerar de novo substitui cards e questões deste bloco (o progresso deles será perdido). Continuar?')) { b.status = 'raw'; await db.put('blocks', b); await queue.add([id]); viewBlock(id); } },
+      ...manualCardHandlers(b, () => viewBlock(id)),
+    });
+  };
+  draw();
+}
+
+function manualCardsSection(cards) {
+  const manual = cards.filter((c) => c.manual);
+  return `<details class="card"><summary>Meus cards (${manual.length})</summary>
+    ${manual.map((c) => `<div class="mini"><b>${esc(c.front)}</b><br>${esc(c.back)}</div>`).join('')}
+    <input id="mc-front" placeholder="Pergunta"><textarea id="mc-back" rows="2" placeholder="Resposta"></textarea>
+    <button class="btn small" data-act="addcard">Adicionar card</button></details>`;
+}
+
+function manualCardHandlers(b, refresh) {
+  return {
+    addcard: async () => {
+      const front = document.getElementById('mc-front').value.trim();
+      const back = document.getElementById('mc-back').value.trim();
+      if (!front || !back) return toast('Preencha pergunta e resposta.');
+      const active = !!b.studiedAt;
+      await db.put('cards', { id: uid(), blockId: b.id, topic: b.topic, type: 'qa', front, back, manual: true, active, ...newState(), due: active ? Date.now() : Infinity });
+      toast('Card adicionado.');
+      refresh();
+    },
+  };
+}
+
+async function finishBlock(b, cards) {
+  const now = Date.now();
+  if (!b.studiedAt) {
+    b.studiedAt = now;
+    await db.put('blocks', b);
+    // Cards entram na revisão: primeira aparição no dia seguinte.
+    await db.putMany('cards', cards.filter((c) => !c.active).map((c) => ({ ...c, active: true, due: now + DAY * 0.8 })));
+    await db.put('log', { type: 'study', ts: now, blockId: b.id, topic: b.topic, minutes: Math.max(10, Math.round(b.words / 120)) });
+  }
+}
+
+async function recordAnswer(q, correct, pretest = false) {
+  q.attempts = (q.attempts || 0) + 1;
+  if (!correct) { q.wrong = (q.wrong || 0) + 1; if (!pretest) q.inErrorLog = true; } else if (q.inErrorLog) q.inErrorLog = false;
+  q.lastAt = Date.now();
+  await db.put('questions', q);
+  await db.put('log', { type: 'question', ts: Date.now(), qid: q.id, topic: q.topic, correct, pretest });
+}
+
+// ---------- REVISÃO (FSRS) ----------
+async function viewReview() {
+  setNav('today');
+  // Intercala matérias: embaralha e evita dois cards seguidos do mesmo bloco quando possível.
+  let deck = shuffle(await dueCards()).slice(0, 200);
+  for (let i = 1; i < deck.length; i++) {
+    if (deck[i].blockId === deck[i - 1].blockId) {
+      const j = deck.findIndex((c, k) => k > i && c.blockId !== deck[i - 1].blockId);
+      if (j > 0) [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+  }
+  let shown = false;
+  let done = 0;
+  let t0 = Date.now();
+  const draw = () => {
+    const c = deck[0];
+    if (!c) {
+      render(`<header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1></header>
+        <section class="card hero"><h2>Revisão concluída 🎉</h2><p>${done} card(s) revisados.</p>
+        <button class="btn primary" data-act="home">Voltar</button></section>`, { home: () => go('#/') });
+      return;
+    }
+    const front = c.type === 'cloze' ? esc(c.front).replace(/_{3,}/g, '<span class="cloze">[ … ]</span>') : nl(c.front);
+    render(`
+      <header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1><span class="chip">${deck.length} restantes</span></header>
+      <section class="card flash" data-act="flip">
+        <p class="muted small">${esc(topicName(lvl(), c.topic))}${c.type === 'formula' ? ' · fórmula' : ''}</p>
+        <div class="front">${front}</div>
+        ${shown ? `<hr><div class="back">${nl(c.back)}</div>` : '<p class="muted small tap">Pense na resposta e toque para ver</p>'}
+      </section>
+      ${shown ? `<div class="grade">
+        ${[[1, 'Errei'], [2, 'Difícil'], [3, 'Bom'], [4, 'Fácil']].map(([g, l]) => `<button class="g g${g}" data-act="grade" data-g="${g}">${l}<small>${previewLabel(c, g)}</small></button>`).join('')}
+      </div>` : ''}
+    `, {
+      home: () => go('#/'),
+      flip: () => { if (!shown) { shown = true; draw(); } },
+      grade: async (el) => {
+        const g = +el.dataset.g;
+        const now = Date.now();
+        const updated = schedule(c, g, now);
+        await db.put('cards', updated);
+        await db.put('log', { type: 'review', ts: now, cardId: c.id, topic: c.topic, grade: g, ms: now - t0 });
+        deck.shift();
+        if (updated.due - now < 20 * 60000) deck.push(updated); // reaparece nesta sessão
+        done++;
+        shown = false;
+        t0 = Date.now();
+        draw();
+      },
+    });
+  };
+  draw();
+}
+
+// ---------- CADERNO DE ERROS ----------
+async function viewErrors() {
+  setNav('today');
+  const qs = shuffle((await db.all('questions')).filter((q) => q.inErrorLog));
+  runQuiz(qs, { title: 'Caderno de erros', timed: false, onEnd: () => go('#/') });
+}
+
+// ---------- SIMULADO ----------
+async function viewMock() {
+  setNav('mock');
+  const [qs, blocks, log] = await Promise.all([db.all('questions'), db.all('blocks'), db.all('log')]);
+  const studied = new Set(blocks.filter((b) => b.studiedAt).map((b) => b.id));
+  const pool = qs.filter((q) => studied.has(q.blockId));
+  const mocks = log.filter((l) => l.type === 'mock').sort((a, b) => b.ts - a.ts).slice(0, 5);
+  render(`
+    <header class="top"><h1>Simulado</h1></header>
+    <section class="card">
+      <p>Questões dos blocos que você já estudou, sorteadas pelos pesos da prova, com cronômetro de ~90 s por questão (ritmo do Level I).</p>
+      <p class="muted small">${pool.length} questões disponíveis${qs.length > pool.length ? ` (+${qs.length - pool.length} de blocos ainda não estudados)` : ''}.</p>
+      <label class="lbl">Número de questões</label>
+      <select id="mk-n">${[10, 20, 30, 60, 90].map((n) => `<option ${n === 20 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <label class="check"><input type="checkbox" id="mk-all"> Incluir blocos não estudados</label>
+      <label class="check"><input type="checkbox" id="mk-timed" checked> Cronometrado</label>
+      <button class="btn primary" data-act="start" ${qs.length ? '' : 'disabled'}>Começar</button>
+    </section>
+    ${mocks.length ? `<section class="card"><h2>Últimos simulados</h2>${mocks.map((m) => `<div class="row"><span>${new Date(m.ts).toLocaleDateString('pt-BR')} · ${m.total} q.</span><b>${Math.round(100 * m.right / m.total)}%</b></div>`).join('')}
+      <p class="muted small">Referência de mercado: acertar ~70% com folga nos simulados costuma indicar preparo para aprovação.</p></section>` : ''}
+  `, {
+    start: () => {
+      const n = +document.getElementById('mk-n').value;
+      const src = document.getElementById('mk-all').checked ? qs : pool;
+      if (!src.length) return toast('Estude alguns blocos primeiro (ou marque "incluir não estudados").');
+      runQuiz(weightedSample(src, n), { title: 'Simulado', timed: document.getElementById('mk-timed').checked, mock: true, onEnd: () => go('#/mock') });
+    },
+  });
+}
+
+function weightedSample(qs, n) {
+  const byTopic = {};
+  for (const q of qs) (byTopic[q.topic] ||= []).push(q);
+  for (const t in byTopic) byTopic[t] = shuffle(byTopic[t]);
+  const topics = Object.keys(byTopic);
+  const totalW = topics.reduce((a, t) => a + topicWeight(lvl(), t), 0);
+  const out = [];
+  for (const t of topics) out.push(...byTopic[t].splice(0, Math.round(n * topicWeight(lvl(), t) / totalW)));
+  const rest = shuffle(topics.flatMap((t) => byTopic[t]));
+  while (out.length < n && rest.length) out.push(rest.pop());
+  return shuffle(out).slice(0, n);
+}
+
+function runQuiz(qs, { title, timed, mock, onEnd }) {
+  if (!qs.length) { render(`<header class="top"><h1>${esc(title)}</h1></header><section class="card"><p>Nenhuma questão aqui.</p><button class="btn" data-act="end">Voltar</button></section>`, { end: onEnd }); return; }
+  let i = 0;
+  const answers = {};
+  const limit = qs.length * 90;
+  const start = Date.now();
+  let timer = null;
+  const tick = () => {
+    const el = document.getElementById('clock');
+    if (!el) return;
+    const left = limit - Math.floor((Date.now() - start) / 1000);
+    el.textContent = `${left < 0 ? '-' : ''}${Math.floor(Math.abs(left) / 60)}:${String(Math.abs(left) % 60).padStart(2, '0')}`;
+    el.classList.toggle('late', left < 0);
+  };
+  if (timed) { timer = setInterval(tick, 1000); view.cleanup = () => clearInterval(timer); }
+
+  const finish = async () => {
+    clearInterval(timer);
+    const right = qs.filter((q) => answers[q.id] === q.correct).length;
+    for (const q of qs) if (answers[q.id] !== undefined) await recordAnswer(q, answers[q.id] === q.correct);
+    const byT = {};
+    for (const q of qs) { const t = (byT[q.topic] ||= { r: 0, n: 0 }); t.n++; if (answers[q.id] === q.correct) t.r++; }
+    const secs = Math.round((Date.now() - start) / 1000);
+    if (mock) await db.put('log', { type: 'mock', ts: Date.now(), total: qs.length, right, secs, byTopic: byT });
+    render(`
+      <header class="top"><h1>${esc(title)}: resultado</h1></header>
+      <section class="card hero"><h2>${right}/${qs.length} · ${Math.round(100 * right / qs.length)}%</h2>
+        <p class="muted small">Tempo: ${Math.floor(secs / 60)} min ${secs % 60} s${timed ? ` (meta: ${Math.round(limit / 60)} min)` : ''}</p></section>
+      <section class="card"><h3>Por matéria</h3>${Object.entries(byT).map(([t, v]) => `<div class="row"><span class="small">${esc(topicName(lvl(), t))}</span><b>${v.r}/${v.n}</b></div><div class="bar"><i style="width:${100 * v.r / v.n}%"></i></div>`).join('')}</section>
+      <section class="card"><h3>Correção</h3>${qs.map((q, k) => {
+        const a = answers[q.id];
+        return `<details class="mini"><summary>${a === q.correct ? '✅' : '❌'} ${k + 1}. ${esc(q.stem.slice(0, 90))}${q.stem.length > 90 ? '…' : ''}</summary>
+          <p class="stem">${nl(q.stem)}</p>${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : (j === a ? 'wrong' : '')}"><b>${LETTERS[j]}</b> ${esc(o)}</div>`).join('')}
+          <div class="expl">${nl(q.explanation)}</div></details>`;
+      }).join('')}</section>
+      <button class="btn primary wide" data-act="end">Concluir</button>
+    `, { end: onEnd });
+  };
+
+  const draw = () => {
+    const q = qs[i];
+    const a = answers[q.id];
+    const reveal = !mock && a !== undefined; // no simulado, correção só no fim
+    render(`
+      <header class="top"><button class="back" data-act="quit">‹</button><h1 class="sm">${esc(title)} · ${i + 1}/${qs.length}</h1>${timed ? '<span class="chip" id="clock"></span>' : ''}</header>
+      <section class="card q">
+        <p class="muted small">${esc(topicName(lvl(), q.topic))}</p>
+        <p class="stem">${nl(q.stem)}</p>
+        ${q.options.map((o, j) => {
+          let cls = a === j ? 'sel' : '';
+          if (reveal) cls = j === q.correct ? 'right' : (j === a ? 'wrong' : '');
+          return `<button class="opt ${cls}" data-act="ans" data-j="${j}" ${reveal ? 'disabled' : ''}><b>${LETTERS[j]}</b> ${esc(o)}</button>`;
+        }).join('')}
+        ${reveal ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${LETTERS[q.correct]}.`}<br>${nl(q.explanation)}</div>` : ''}
+      </section>
+      <div class="row gap">
+        <button class="btn" data-act="prev" ${i === 0 ? 'disabled' : ''}>‹ Anterior</button>
+        ${i < qs.length - 1 ? '<button class="btn primary grow" data-act="nextq">Próxima ›</button>' : '<button class="btn primary grow" data-act="finish">Finalizar</button>'}
+      </div>
+    `, {
+      quit: () => { if (confirm('Sair? As respostas não serão salvas.')) { clearInterval(timer); onEnd(); } },
+      ans: (el) => { answers[q.id] = +el.dataset.j; draw(); },
+      prev: () => { i--; draw(); },
+      nextq: () => { i++; draw(); },
+      finish: () => {
+        const blank = qs.filter((x) => answers[x.id] === undefined).length;
+        if (blank && !confirm(`${blank} questão(ões) em branco. Finalizar mesmo assim?`)) return;
+        finish();
+      },
+    });
+    if (timed) tick();
+  };
+  draw();
+}
+
+// ---------- PROGRESSO ----------
+async function viewProgress() {
+  setNav('progress');
+  const [blocks, cards, log, st] = await Promise.all([db.all('blocks'), db.all('cards'), db.all('log'), streak()]);
+  const now = Date.now();
+  const minutes = log.filter((l) => l.type === 'study').reduce((a, l) => a + (l.minutes || 0), 0)
+    + Math.round(log.filter((l) => l.type === 'review').reduce((a, l) => a + Math.min(l.ms || 0, 120000), 0) / 60000);
+  const qlog = log.filter((l) => l.type === 'question' && !l.pretest);
+  const rows = topicList(lvl()).map(([code, name, w]) => {
+    const bs = blocks.filter((b) => b.topic === code);
+    const studied = bs.filter((b) => b.studiedAt).length;
+    const rc = cards.filter((c) => c.topic === code && c.active && c.state !== 'new');
+    const ret = rc.length ? rc.reduce((a, c) => a + retrievability(c, now), 0) / rc.length : null;
+    const ql = qlog.filter((l) => l.topic === code);
+    const acc = ql.length ? ql.filter((l) => l.correct).length / ql.length : null;
+    return { code, name, w, total: bs.length, studied, ret, acc, n: rc.length };
+  });
+  const last14 = [...Array(14)].map((_, k) => {
+    const d = dayKey(now - (13 - k) * DAY);
+    return log.filter((l) => (l.type === 'review' || l.type === 'study') && dayKey(l.ts) === d).length;
+  });
+  const max = Math.max(1, ...last14);
+  const pct = (x) => (x === null ? '–' : Math.round(100 * x) + '%');
+  render(`
+    <header class="top"><h1>Progresso</h1></header>
+    <section class="card stats">
+      <div><b>${blocks.filter((b) => b.studiedAt).length}/${blocks.length}</b><span>blocos</span></div>
+      <div><b>${Math.round(minutes / 60 * 10) / 10} h</b><span>estudadas</span></div>
+      <div><b>${st}</b><span>dias seguidos</span></div>
+    </section>
+    <section class="card"><h3>Atividade: 14 dias</h3><div class="spark">${last14.map((v) => `<i style="height:${Math.max(4, 100 * v / max)}%" title="${v}"></i>`).join('')}</div></section>
+    <section class="card"><h3>Por matéria</h3>
+      <p class="muted small">Peso na prova · cobertura · retenção estimada (FSRS) · acerto em questões</p>
+      ${rows.map((r) => `<div class="topic">
+        <div class="row"><b class="small">${esc(r.name)}</b><span class="muted small">${r.w}%</span></div>
+        <div class="bar"><i style="width:${r.total ? 100 * r.studied / r.total : 0}%"></i></div>
+        <div class="row muted small"><span>${r.studied}/${r.total} blocos</span><span>Retenção ${pct(r.ret)}</span><span>Acerto ${pct(r.acc)}</span></div>
+      </div>`).join('')}
+    </section>
+  `);
+}
+
+// ---------- AJUSTES ----------
+async function viewSettings() {
+  setNav('settings');
+  const s = settings.get();
+  const persisted = (await navigator.storage?.persisted?.()) ?? false;
+  const est = await navigator.storage?.estimate?.();
+  render(`
+    <header class="top"><h1>Ajustes</h1></header>
+    <section class="card">
+      <h2>IA (Claude)</h2>
+      <label class="lbl">Chave da API</label>
+      <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(s.apiKey)}">
+      <p class="muted small">Crie em console.anthropic.com → API Keys. Fica salva só neste aparelho.</p>
+      <label class="lbl">Modelo</label>
+      <select id="s-model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <label class="lbl">Idioma do conteúdo gerado</label>
+      <select id="s-lang"><option value="en" ${s.lang === 'en' ? 'selected' : ''}>Inglês (idioma da prova)</option><option value="pt" ${s.lang === 'pt' ? 'selected' : ''}>Português, com termos em inglês</option></select>
+      <div class="row gap"><button class="btn" data-act="test">Testar chave</button></div>
+    </section>
+    <section class="card">
+      <h2>Prova</h2>
+      <label class="lbl">Nível</label>
+      <select id="s-level">${['I', 'II', 'III'].map((l) => `<option ${l === s.level ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="lbl">Data da prova</label>
+      <input id="s-date" type="date" value="${esc(s.examDate)}">
+      <label class="lbl">Blocos novos por dia</label>
+      <input id="s-new" type="number" min="1" max="20" value="${s.newBlocksPerDay}">
+    </section>
+    <button class="btn primary wide" data-act="save">Salvar</button>
+    <section class="card">
+      <h2>Dados</h2>
+      <p class="small">Armazenamento: ${persisted ? '🔒 protegido' : '⚠️ não protegido (instale na Tela de Início)'}${est ? ` · ${(est.usage / 1048576).toFixed(1)} MB usados` : ''}</p>
+      <p class="muted small">Os dados ficam só neste aparelho. Faça backup de vez em quando (salve no iCloud Drive).</p>
+      <div class="row gap"><button class="btn" data-act="export">Exportar backup</button>
+      <label class="btn file">Importar<input type="file" accept=".json,application/json" data-change="import" hidden></label></div>
+      <button class="btn small danger" data-act="wipe">Apagar tudo</button>
+    </section>
+    <section class="card"><h2>Instalar no iPhone</h2><p class="small">No Safari: botão Compartilhar → <b>Adicionar à Tela de Início</b>. Assim o app abre em tela cheia, funciona offline e o iOS não apaga seus dados.</p></section>
+  `, {
+    save: () => {
+      settings.set({
+        apiKey: document.getElementById('s-key').value.trim(),
+        model: document.getElementById('s-model').value,
+        lang: document.getElementById('s-lang').value,
+        level: document.getElementById('s-level').value,
+        examDate: document.getElementById('s-date').value,
+        newBlocksPerDay: Math.max(1, +document.getElementById('s-new').value || 2),
+      });
+      toast('Salvo.');
+    },
+    test: async (el) => {
+      handlers.save();
+      el.disabled = true; el.textContent = 'Testando…';
+      try { const m = await testKey(); toast('Chave OK ✅ (' + m + ')'); } catch (e) { toast(e.message, 5000); }
+      el.disabled = false; el.textContent = 'Testar chave';
+    },
+    export: exportBackup,
+    import: (el) => importBackup(el.files[0]),
+    wipe: async () => {
+      if (!confirm('Apagar TODOS os materiais, cards e progresso? Isso não tem volta.')) return;
+      for (const st of db.stores) await db.clear(st);
+      toast('Tudo apagado.');
+      go('#/');
+    },
+  });
+}
+
+async function exportBackup() {
+  const data = { app: 'cfa-study', version: 1, exportedAt: new Date().toISOString(), settings: { ...settings.get(), apiKey: '' } };
+  for (const st of db.stores) data[st] = await db.all(st);
+  // Infinity não existe em JSON: cards inativos usam due = null.
+  data.cards = data.cards.map((c) => ({ ...c, due: Number.isFinite(c.due) ? c.due : null }));
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], `cfa-study-backup-${dayKey(Date.now())}.json`, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Backup CFA Study' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'cfa-study') throw new Error('Arquivo não é um backup deste app.');
+    if (!confirm('Importar substitui todos os dados atuais. Continuar?')) return;
+    for (const st of db.stores) {
+      await db.clear(st);
+      let rows = data[st] || [];
+      if (st === 'cards') rows = rows.map((c) => ({ ...c, due: c.due ?? Infinity }));
+      await db.putMany(st, rows);
+    }
+    const { apiKey } = settings.get();
+    settings.set({ ...data.settings, apiKey });
+    toast('Backup importado.');
+    go('#/');
+  } catch (e) { toast('Erro ao importar: ' + e.message, 5000); }
+}
+
+// ---------- Roteador ----------
+function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+
+async function route() {
+  view.cleanup?.();
+  view.cleanup = null;
+  const [, name = '', arg] = (location.hash || '#/').split('/');
+  view.name = name || 'today';
+  try {
+    if (name === 'library') await viewLibrary();
+    else if (name === 'block') await viewBlock(arg);
+    else if (name === 'review') await viewReview();
+    else if (name === 'errors') await viewErrors();
+    else if (name === 'mock') await viewMock();
+    else if (name === 'progress') await viewProgress();
+    else if (name === 'settings') await viewSettings();
+    else await viewToday();
+  } catch (e) {
+    console.error(e);
+    render(`<section class="card"><p class="warn">Erro: ${esc(e.message)}</p><button class="btn" data-act="home">Início</button></section>`, { home: () => go('#/') });
+  }
+}
+
+window.addEventListener('hashchange', route);
+queue.listeners.add(() => { if (view.name === 'library' || view.name === 'today') route(); });
+
+(async function init() {
+  // Blocos que estavam sendo gerados quando o app fechou voltam para a fila.
+  const stuck = await db.byIndex('blocks', 'status', 'generating');
+  for (const b of stuck) { b.status = 'queued'; await db.put('blocks', b); }
+  if ((await db.byIndex('blocks', 'status', 'queued')).length) queue.run();
+  navigator.storage?.persist?.();
+  route();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js');
+})();
