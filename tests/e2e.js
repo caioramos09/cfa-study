@@ -159,6 +159,19 @@ function sse(text) {
     await page.waitForTimeout(500);
   };
 
+  await page.click('#nav a[data-tab=library]');
+  await page.waitForSelector('#up-topic');
+  check((await page.$$('.choice')).length === 3, 'Biblioteca: 3 opções claras (arquivo, colar, IA)');
+  await page.screenshot({ path: path.join(OUT, '2a-library-choices.png') });
+  // Aviso ao enviar um sumário (recusado no diálogo)
+  const toc = path.join(OUT, 'sumario.txt');
+  fs.writeFileSync(toc, Array.from({ length: 12 }, (_, i) => `Capítulo ${i + 1}: Tema ${i + 1} .......... ${i * 20 + 1}`).join('\n\n'));
+  let tocMsg = '';
+  page.removeAllListeners('dialog');
+  page.on('dialog', (d) => { if (d.message().includes('sumário')) { tocMsg = d.message(); d.dismiss(); } else d.accept(); });
+  await page.setInputFiles('#up-file', toc);
+  await page.waitForTimeout(800);
+  check(tocMsg.includes('Gerar com IA') && !(await page.$$eval('details > summary > b', (e) => e.map((x) => x.textContent))).includes('sumario'), 'envio de sumário avisa e pode ser cancelado');
   await upload('QM');
   console.log('blocks:', await page.$$eval('.item b', (els) => els.map((e) => e.textContent)));
   check((await page.$$('details > summary > b')).length === 2, 'Biblioteca CFA: material antigo + novo');
@@ -267,7 +280,7 @@ function sse(text) {
   await page.click('#nav a[data-tab=library]');
   await page.waitForSelector('#up-topic');
   await page.selectOption('#up-topic', 'DP');
-  await page.click('text=Ou gerar sem material');
+  await page.click('[data-act=mode][data-m=ai]');
   await page.fill('#ns-focus', 'Teoria do crime');
   await page.selectOption('#ns-n', '3');
   await page.click('[data-act=nosource]');
@@ -403,7 +416,7 @@ function sse(text) {
   check((await p2.title()) === 'Estudos', 'título do app: Estudos');
   await p2.click('#nav a[data-tab=library]');
   await p2.waitForSelector('#up-topic');
-  await p2.click('text=Ou colar um texto');
+  await p2.click('[data-act=mode][data-m=paste]');
   await p2.click('[data-act=sample]');
   await p2.waitForFunction(() => document.getElementById('paste-text').value.length > 1000);
   check((await p2.inputValue('#up-topic')) === 'EQ', 'exemplo seleciona a matéria Equity');

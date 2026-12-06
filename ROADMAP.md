@@ -137,6 +137,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Texto de exemplo | Escrito para o app (não é cópia do currículo oficial), em `exemplos/`. O botão só aparece em provas CFA |
 | Arquivo no "Criar com IA" | De PDFs, lê só as 40 primeiras páginas (onde fica o sumário de um livro) e mostra o texto para conferir antes de enviar à IA |
 | Gerar sem material | A IA primeiro planeja os blocos (título + escopo, 1/3/5/8) e depois gera cada um com o mesmo prompt da prova, trocando o texto-fonte por uma instrução: visões consagradas, citar a tradição/autor quando houver debate, não inventar citações nem referências. O bloco mostra o aviso "gerado sem material" |
+| Biblioteca (UX) | "Adicionar conteúdo" em 2 passos: matéria + três cartões grandes (Enviar arquivo, Colar texto, Gerar com IA). Hoje, com a prova vazia, mostra os dois caminhos. Enviar um arquivo que parece sumário pede confirmação e sugere "Gerar com IA" |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -186,3 +187,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Biblioteca: colar texto + texto de exemplo do CFA Level II para testar sem material. |
 | 06/12/2026 | "Criar com IA" aceita arquivo (PDF/PPTX/TXT) e sumário de livro (capítulos viram matérias, peso pelas páginas). |
 | 06/12/2026 | Gerar sem material: a IA planeja e escreve blocos de uma matéria a partir do conhecimento geral do assunto. |
+| 06/12/2026 | UX da Biblioteca: três opções claras (arquivo, colar, IA), próximo passo na tela Hoje e aviso ao enviar um sumário. |

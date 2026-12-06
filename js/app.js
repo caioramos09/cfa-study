@@ -247,9 +247,9 @@ async function viewToday() {
     </header>
     ${hello ? `
       <section class="card hero">
-        <h2>Comece pela Biblioteca</h2>
-        <p>Envie um PDF ou slides do currículo. O app divide tudo em blocos de ~15 min e gera micro-aula, flashcards e questões no estilo da prova.</p>
-        <button class="btn primary" data-act="lib">Enviar material</button>
+        <h2>Próximo passo: conteúdo</h2>
+        <p>As questões nascem dos blocos de estudo. Envie um PDF ou slides, ou deixe a IA escrever o conteúdo de uma matéria. O app divide tudo em blocos de ~15 min com micro-aula, flashcards e questões no estilo da prova.</p>
+        <div class="row gap"><button class="btn primary" data-act="lib">📄 Enviar material</button><button class="btn" data-act="libai">🧠 Gerar com IA</button></div>
         ${!settings.get().apiKey ? '<p class="muted small">Antes, coloque sua chave da API do Claude em Ajustes.</p>' : ''}
       </section>` : ''}
     <section class="card">
@@ -267,7 +267,8 @@ async function viewToday() {
       <button class="btn" data-act="errors">Refazer questões erradas</button></section>` : ''}
     ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto.</p></section>` : ''}
   `, {
-    lib: () => go('#/library'),
+    lib: () => { libMode = ''; go('#/library'); },
+    libai: () => { libMode = 'ai'; go('#/library'); },
     pickexam: pickExam,
     scope: (el) => { settings.set({ reviewAll: el.checked }); viewToday(); },
     review: () => go('#/review'),
@@ -285,6 +286,26 @@ function blockRow(b) { // b.why: motivo da sugestão (só na tela Hoje)
 }
 
 // ---------- BIBLIOTECA ----------
+let libMode = '';   // painel aberto: '' | 'paste' | 'ai'
+let libTopic = '';  // última matéria escolhida
+const libPanel = () => {
+  if (libMode === 'paste') return `<div class="panel">
+    <input id="paste-name" placeholder="Título do material">
+    <textarea id="paste-text" rows="8" placeholder="Cole aqui o texto (apostila, resumo, anotações…)"></textarea>
+    <button class="btn primary" data-act="paste">Criar blocos</button>
+    ${exam.kind === 'cfa' ? '<button class="btn small" data-act="sample">Usar texto de exemplo (CFA Level II)</button>' : ''}
+  </div>`;
+  if (libMode === 'ai') return `<div class="panel">
+    <p class="small">A IA divide a matéria em blocos, do básico ao avançado, e escreve cada um pelo que já sabe do assunto. Bom para temas amplos e consagrados; não segue um livro específico.</p>
+    <label class="lbl">Foco (opcional)</label>
+    <input id="ns-focus" placeholder="Ex.: silogismo aristotélico">
+    <label class="lbl">Quantos blocos</label>
+    <select id="ns-n">${[1, 3, 5, 8].map((n) => `<option ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <button class="btn primary" data-act="nosource">Planejar com IA</button>
+  </div>`;
+  return '<p class="muted small">O arquivo é lido no próprio aparelho. Só o texto de cada bloco vai para a IA na hora de gerar.</p>';
+};
+
 async function viewLibrary() {
   setNav('library');
   const [docs, blocks] = await Promise.all([db.all('docs').then(mine), db.all('blocks').then(mine)]);
@@ -295,26 +316,19 @@ async function viewLibrary() {
   render(`
     <header class="top"><h1>Biblioteca</h1><span class="chip">${esc(exam.name)}</span></header>
     <section class="card">
-      <h2>Enviar material</h2>
-      <label class="lbl">Matéria</label>
-      <select id="up-topic">${topicOptions('')}</select>
-      <label class="btn primary file">Escolher PDF / PPTX / TXT
-        <input type="file" id="up-file" accept=".pdf,.pptx,.txt,.md,application/pdf" multiple data-change="upload" hidden>
-      </label>
-      <p class="muted small">O arquivo é lido no próprio aparelho. Só o texto de cada bloco vai para a IA na hora de gerar.</p>
-      <details><summary class="small">Ou colar um texto</summary>
-        <input id="paste-name" placeholder="Título do material">
-        <textarea id="paste-text" rows="8" placeholder="Cole aqui o texto (apostila, resumo, anotações…)"></textarea>
-        <div class="row gap"><button class="btn" data-act="paste">Criar blocos</button>
-        ${exam.kind === 'cfa' ? '<button class="btn small" data-act="sample">Usar texto de exemplo (CFA Level II)</button>' : ''}</div>
-      </details>
-      <details><summary class="small">Ou gerar sem material (a IA escreve o conteúdo)</summary>
-        <p class="muted small">Para temas amplos e consagrados. A IA planeja os blocos da matéria escolhida acima e escreve cada um pelo que já sabe do assunto (não segue um livro específico; confira em fontes).</p>
-        <input id="ns-focus" placeholder="Foco (opcional). Ex.: silogismo aristotélico">
-        <label class="lbl">Quantos blocos</label>
-        <select id="ns-n">${[1, 3, 5, 8].map((n) => `<option ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select>
-        <button class="btn" data-act="nosource">Planejar com IA</button>
-      </details>
+      <h2>Adicionar conteúdo</h2>
+      <label class="lbl">1. Matéria</label>
+      <select id="up-topic" data-change="topic">${topicOptions(libTopic)}</select>
+      <label class="lbl">2. Como?</label>
+      <div class="choices">
+        <label class="choice">
+          <input type="file" id="up-file" accept=".pdf,.pptx,.txt,.md,application/pdf" multiple data-change="upload" hidden>
+          <span class="ci">📄</span><b>Enviar arquivo</b><small>PDF, PPTX ou TXT</small>
+        </label>
+        <button class="choice ${libMode === 'paste' ? 'on' : ''}" data-act="mode" data-m="paste"><span class="ci">📋</span><b>Colar texto</b><small>Apostila, resumo, anotações</small></button>
+        <button class="choice ${libMode === 'ai' ? 'on' : ''}" data-act="mode" data-m="ai"><span class="ci">🧠</span><b>Gerar com IA</b><small>Sem material: a IA escreve</small></button>
+      </div>
+      <div id="up-panel">${libPanel()}</div>
       <div id="up-status"></div>
     </section>
     ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p><button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
@@ -335,6 +349,13 @@ async function viewLibrary() {
     }).join('')}
   `, {
     upload: (el) => handleUpload([...el.files], document.getElementById('up-topic').value),
+    mode: (el) => {
+      libMode = libMode === el.dataset.m ? '' : el.dataset.m;
+      document.querySelectorAll('.choice[data-m]').forEach((c) => c.classList.toggle('on', c.dataset.m === libMode));
+      document.getElementById('up-panel').innerHTML = libPanel();
+      document.getElementById('up-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    },
+    topic: (el) => { libTopic = el.value; },
     paste: () => {
       const text = document.getElementById('paste-text').value.trim();
       const name = document.getElementById('paste-name').value.trim() || `Texto colado ${new Date().toLocaleDateString('pt-BR')}`;
@@ -393,6 +414,13 @@ async function viewLibrary() {
   });
 }
 
+// Sumário/índice: poucas páginas e muitas linhas terminando em número de página.
+function looksLikeToc(pages) {
+  if (pages.length > 30) return false;
+  const lines = pages.flatMap((p) => p.text.split('\n')).map((l) => l.trim()).filter((l) => l.length > 3);
+  return lines.length >= 8 && lines.filter((l) => /(\.{2,}|\s)\d{1,4}$/.test(l)).length / lines.length > 0.4;
+}
+
 async function handleUpload(files, topic) {
   const examId = exam.id;
   const status = document.getElementById('up-status');
@@ -401,6 +429,7 @@ async function handleUpload(files, topic) {
       status.innerHTML = `<p class="small">Lendo ${esc(file.name)}…</p>`;
       const { kind, pages } = await extract(file, (p) => { status.innerHTML = `<p class="small">Lendo ${esc(file.name)}… ${Math.round(p * 100)}%</p>`; });
       if (looksScanned(pages)) { toast('Esse PDF parece ser imagem escaneada, sem texto. Use um PDF com texto selecionável.', 6000); continue; }
+      if (looksLikeToc(pages) && !confirm(`"${file.name}" parece ser só um sumário ou índice. Os blocos e as questões sairiam sobre a lista de capítulos.\n\nPara a IA escrever o conteúdo de cada capítulo, cancele e use "Gerar com IA". Para montar as matérias a partir do sumário, use Nova prova → Criar com IA.\n\nEnviar mesmo assim?`)) continue;
       const parts = chunk(pages, kind);
       const now = Date.now();
       const doc = { id: uid(), examId, name: file.name.replace(/\.[^.]+$/, ''), topic, kind, pages: pages.length, addedAt: now };
