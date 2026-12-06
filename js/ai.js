@@ -307,6 +307,46 @@ export async function suggestExam(syllabus) {
   return JSON.parse(text);
 }
 
+// Diagnóstico: chamadas mínimas, uma por recurso usado na geração, para achar a etapa que falha no aparelho.
+export async function diagnose(exam, onStep) {
+  const s = settings.get();
+  if (!s.apiKey) throw new Error('Configure sua chave da API em Ajustes.');
+  const c = client(s.apiKey);
+  const model = s.model;
+  const haiku = model.startsWith('claude-haiku');
+  const msgs = [{ role: 'user', content: 'Reply with the single word OK.' }];
+  const fb = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+  const tiny = { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } };
+  const raw = (e) => [e?.constructor?.name, e?.status, (e?.message || '').slice(0, 200), e?.cause ? 'causa: ' + String(e.cause.message || e.cause).slice(0, 120) : ''].filter(Boolean).join(' · ');
+  const steps = [
+    ['1. Chamada simples (chave e modelo)', () => c.messages.create({ model, max_tokens: 16, messages: msgs })],
+    ['2. Resposta em streaming (Safari)', () => c.messages.stream({ model, max_tokens: 16, messages: msgs }).finalMessage()],
+    ['3. Troca automática de modelo (fallbacks)', haiku ? null : () => c.beta.messages.stream({ model, max_tokens: 16, messages: msgs, ...fb }).finalMessage()],
+    ['4. Resposta estruturada (JSON)', () => {
+      const body = { model, max_tokens: 200, messages: [{ role: 'user', content: 'Return ok = true.' }], output_config: { effort: 'low', format: { type: 'json_schema', schema: tiny } } };
+      return (haiku ? c.messages.stream(body) : c.beta.messages.stream({ ...body, ...fb })).finalMessage();
+    }],
+    [`5. Formato de bloco da prova ativa${exam ? ` (${exam.name})` : ''}`, !exam ? null : () => {
+      // max_tokens baixo de propósito: só confere se a API aceita o schema (a resposta sai cortada).
+      const body = { model, max_tokens: 16, system: systemFor(exam), messages: msgs, output_config: { effort: 'low', format: { type: 'json_schema', schema: schemaFor(exam) } } };
+      return (haiku ? c.messages.stream(body) : c.beta.messages.stream({ ...body, ...fb })).finalMessage();
+    }],
+  ];
+  const out = [];
+  for (const [name, fn] of steps) {
+    if (!fn) { out.push({ name, skip: true }); onStep?.(out); continue; }
+    const t0 = Date.now();
+    try {
+      const m = await fn();
+      out.push({ name, ok: true, info: `${m.model} · ${m.stop_reason} · ${((Date.now() - t0) / 1000).toFixed(1)} s` });
+    } catch (e) {
+      out.push({ name, ok: false, info: friendlyError(e), raw: raw(e) });
+    }
+    onStep?.(out);
+  }
+  return out;
+}
+
 export async function testKey() {
   const { model } = await call({ max_tokens: 2000, messages: [{ role: 'user', content: 'Reply with the single word OK.' }], output_config: { effort: 'low' } });
   return model;

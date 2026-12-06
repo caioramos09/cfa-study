@@ -141,6 +141,9 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Mini-aula antes das questões | A IA gera uma introdução curta (contexto e motivação, sem entregar as respostas) mostrada antes do pré-teste, com os objetivos do bloco; antes do quiz, um "relembre" com 3 pontos do essencial. Blocos antigos mostram só os objetivos |
 | Erro de conexão | A mensagem mostra o detalhe técnico. Blocos interrompidos por conexão são gerados de novo sozinhos quando o app volta para a tela ou a internet volta (até 3 vezes) |
 | Primeira abertura do app instalado | O app da Tela de Início guarda dados separado do Safari, então abre vazio. A tela "Qual é a sua prova?" não marca aba, as outras abas avisam "primeiro escolha ou crie uma prova" e há um botão para importar o backup do Safari |
+| Diagnóstico da API | Botão em Ajustes com 5 chamadas mínimas (simples, streaming, fallbacks, JSON, schema da prova ativa), menos de US$ 0,01. Mostra a etapa que falha com o erro bruto e copia o resultado |
+| Lembrete de backup | Ajustes mostra a data do último backup; Hoje avisa quando há estudo novo e o último backup tem 7 dias ou mais |
+| Excluir durante a geração | A geração confere se o bloco ainda existe antes de salvar, então não recria bloco nem cards |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -193,3 +196,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | UX da Biblioteca: três opções claras (arquivo, colar, IA), próximo passo na tela Hoje e aviso ao enviar um sumário. |
 | 06/12/2026 | Introdução (mini-aula) antes do pré-teste e "relembre" antes do quiz. Erro de conexão com detalhe e nova tentativa automática. API conferida num Chromium real (CORS ok, chave falsa → 401). |
 | 06/12/2026 | Correção: app recém-instalado parecia preso em Ajustes (era a tela de escolher prova, sem explicação). Agora explica e permite importar o backup do Safari. |
+| 06/12/2026 | Itens críticos: diagnóstico da API em Ajustes, lembrete e data do último backup, e excluir material durante a geração não deixa mais cards órfãos. |

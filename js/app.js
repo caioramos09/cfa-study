@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -110,7 +110,7 @@ const queue = {
         } catch (e) {
           next.status = 'error';
           next.error = e.message;
-          await db.put('blocks', next);
+          if (await db.get('blocks', next.id)) await db.put('blocks', next); // pode ter sido excluído durante a geração
           if (/chave|Configure|Limite|conexão/i.test(e.message)) { toast(e.message, 5000); break; }
         }
         this.notify();
@@ -125,6 +125,7 @@ const queue = {
 };
 
 async function saveGenerated(block, data) {
+  if (!(await db.get('blocks', block.id))) return; // material excluído enquanto gerava: não recria bloco nem cards
   const now = Date.now();
   block.title = data.title || block.title;
   block.lesson = {
@@ -222,7 +223,12 @@ function daysToExam() {
 async function viewToday() {
   setNav('today');
   const reviewAll = settings.get().reviewAll && exams.length > 1;
-  const [due, blocks, questions, st, next] = await Promise.all([dueCards(reviewAll), db.all('blocks').then(mine), db.all('questions').then(mine), streak(), nextBlocks(exam.newBlocksPerDay)]);
+  const [due, blocks, questions, st, next, log] = await Promise.all([dueCards(reviewAll), db.all('blocks').then(mine), db.all('questions').then(mine), streak(), nextBlocks(exam.newBlocksPerDay), db.all('log')]);
+  // Lembrete de backup: houve estudo depois do último backup e já passou uma semana (ou nunca fez, com estudo de mais de uma semana).
+  const lastBk = settings.get().lastBackup || 0;
+  const studyLog = log.filter((l) => (l.type === 'study' || l.type === 'review') && l.ts > lastBk);
+  const since = lastBk || Math.min(...studyLog.map((l) => l.ts), Date.now());
+  const needBackup = studyLog.length > 0 && daysSince(since) >= BACKUP_DAYS;
   const today = dayKey(Date.now());
   const studiedToday = blocks.filter((b) => b.studiedAt && dayKey(b.studiedAt) === today).length;
   const errors = questions.filter((q) => q.inErrorLog).length;
@@ -263,12 +269,15 @@ async function viewToday() {
       ${plan}
       ${next.length ? next.map((b) => blockRow(b)).join('') : `<p class="muted small">${pendingGen ? `${pendingGen} bloco(s) aguardando geração na Biblioteca.` : 'Nenhum bloco pronto. Envie material na Biblioteca.'}</p>`}
     </section>
+    ${needBackup ? `<section class="card warnbox" id="bk-remind"><p class="small">💾 ${lastBk ? `Último backup há ${daysSince(lastBk)} dias.` : 'Você ainda não fez backup.'} Seus dados ficam só neste aparelho.</p>
+      <button class="btn small" data-act="backup">Fazer backup agora</button></section>` : ''}
     ${errors ? `<section class="card"><div class="row"><h2>Caderno de erros</h2><span class="big">${errors}</span></div>
       <button class="btn" data-act="errors">Refazer questões erradas</button></section>` : ''}
     ${queue.running ? `<section class="card"><p class="small">⚙️ Gerando conteúdo… mantenha o app aberto e a tela ligada.</p></section>` : ''}
   `, {
     lib: () => { libMode = ''; go('#/library'); },
     libai: () => { libMode = 'ai'; go('#/library'); },
+    backup: exportBackup,
     pickexam: pickExam,
     scope: (el) => { settings.set({ reviewAll: el.checked }); viewToday(); },
     review: () => go('#/review'),
@@ -926,6 +935,10 @@ async function viewProgress() {
 }
 
 // ---------- AJUSTES ----------
+let diagText = '';
+const BACKUP_DAYS = 7;
+const daysSince = (ts) => Math.floor((Date.now() - ts) / DAY);
+const backupLabel = (ts) => (ts ? `${new Date(ts).toLocaleDateString('pt-BR')} (${daysSince(ts) === 0 ? 'hoje' : `há ${daysSince(ts)} dia(s)`})` : 'nunca');
 async function viewSettings() {
   setNav('settings');
   const s = settings.get();
@@ -940,7 +953,8 @@ async function viewSettings() {
       <p class="muted small">Crie em console.anthropic.com → API Keys. Fica salva só neste aparelho.</p>
       <label class="lbl">Modelo</label>
       <select id="s-model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <div class="row gap"><button class="btn" data-act="test">Testar chave</button></div>
+      <div class="row gap"><button class="btn" data-act="test">Testar chave</button><button class="btn" data-act="diag">Diagnóstico da API</button></div>
+      <div id="diag"></div>
     </section>
     <button class="btn primary wide" data-act="save">Salvar</button>
     <section class="card">
@@ -954,6 +968,7 @@ async function viewSettings() {
     <section class="card">
       <h2>Dados</h2>
       <p class="small">Armazenamento: ${persisted ? '🔒 protegido' : '⚠️ não protegido (instale na Tela de Início)'}${est ? ` · ${(est.usage / 1048576).toFixed(1)} MB usados` : ''}</p>
+      <p class="small">Último backup: <b id="bk-last">${backupLabel(s.lastBackup)}</b></p>
       <p class="muted small">Os dados ficam só neste aparelho. Faça backup de vez em quando (salve no iCloud Drive).</p>
       <div class="row gap"><button class="btn" data-act="export">Exportar backup</button>
       <label class="btn file">Importar<input type="file" accept=".json,application/json" data-change="import" hidden></label></div>
@@ -975,6 +990,24 @@ async function viewSettings() {
         model: document.getElementById('s-model').value,
       });
       toast('Salvo.');
+    },
+    diag: async (el) => {
+      handlers.save();
+      const box = document.getElementById('diag');
+      const env = `${navigator.onLine ? 'online' : 'OFFLINE'} · ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'app instalado' : 'navegador'} · ${navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 120)}`;
+      const show = (rows, done) => {
+        box.innerHTML = `<div class="diag">${rows.map((r) => `<div class="mini"><b>${r.skip ? '➖' : r.ok ? '✅' : '❌'} ${esc(r.name)}</b><br><span class="small">${r.skip ? 'não se aplica' : esc(r.info)}</span>${r.raw ? `<br><span class="muted small">${esc(r.raw)}</span>` : ''}</div>`).join('')}
+          ${done ? '' : '<p class="small">⏳ Testando…</p>'}<p class="muted small">${esc(env)}</p>
+          ${done ? '<button class="btn small" data-act="copydiag">Copiar resultado</button>' : ''}</div>`;
+        diagText = rows.map((r) => `${r.skip ? '-' : r.ok ? 'OK' : 'FALHOU'} ${r.name}: ${r.skip ? 'n/a' : r.info}${r.raw ? ` [${r.raw}]` : ''}`).join('\n') + `\n${env}\nmodelo: ${settings.get().model}`;
+      };
+      el.disabled = true;
+      show([], false);
+      try { show(await diagnose(exam, (rows) => show(rows, false)), true); } catch (e) { box.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+      el.disabled = false;
+    },
+    copydiag: async () => {
+      try { await navigator.clipboard.writeText(diagText); toast('Copiado. Cole na conversa com o Claude.'); } catch { toast('Não consegui copiar; tire um print da tela.'); }
     },
     test: async (el) => {
       handlers.save();
@@ -1032,13 +1065,21 @@ async function exportBackup() {
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], `estudos-backup-${dayKey(Date.now())}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Backup Estudos' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: 'Backup Estudos' }); backupDone(); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = file.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  backupDone();
+}
+
+function backupDone() {
+  settings.set({ lastBackup: Date.now() });
+  const el = document.getElementById('bk-last');
+  if (el) el.textContent = backupLabel(Date.now());
+  document.getElementById('bk-remind')?.remove();
 }
 
 async function importBackup(file) {

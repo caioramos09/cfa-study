@@ -30,10 +30,11 @@ const grade = { criteria: [{ criterion: 'Relação inversa', awarded: 2, comment
 function answerFor(body) {
   const sc = body.output_config?.format?.schema;
   if (!sc) return 'OK';
+  if (sc.properties.ok) return JSON.stringify({ ok: true });
   if (sc.properties.topics) return JSON.stringify(spec);
   if (sc.properties.blocks) return JSON.stringify({ blocks: [1, 2, 3].map((i) => ({ title: `Parte ${i}`, scope: i === 1 ? 'Elementos do crime: fato típico, ilicitude e culpabilidade.' : `Escopo ${i}.` })) });
   if (sc.properties.criteria) return JSON.stringify(grade);
-  const n = +((body.system.match(/exactly (\d) options/) || [])[1] || 3);
+  const n = +(((body.system || '').match(/exactly (\d) options/) || [])[1] || 3);
   const g = mkGen(n);
   if (sc.properties.item_sets) return JSON.stringify({ ...g, mcqs: undefined, item_sets: [{ vignette: 'Caso A: <b>Ana</b> avalia um título de 110 em 1 ano.', questions: g.mcqs.slice(0, 2) }, { vignette: 'Caso B: Bruno compara taxas.', questions: g.mcqs.slice(2) }] });
   if (sc.properties.mcqs.items.properties.answer) return JSON.stringify(tfGen);
@@ -62,12 +63,16 @@ function sse(text) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  let expect400 = false; // 400 simulados de propósito no teste do diagnóstico
+  page.on('console', (m) => { if (m.type() === 'error' && !(expect400 && m.text().includes('status of 400'))) errors.push('console: ' + m.text()); });
   const apiBodies = [];
+  let failFallback = false;
   await page.route('https://api.anthropic.com/**', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     const body = JSON.parse(route.request().postData());
     apiBodies.push({ url: route.request().url(), headers: route.request().headers(), body });
+    if (failFallback && body.fallbacks) return route.fulfill({ status: 400, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'fallbacks: unexpected field' } }) });
+    if (!body.stream) return route.fulfill({ status: 200, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: JSON.stringify({ id: 'msg_2', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: answerFor(body) }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 2 } }) });
     await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' }, body: sse(answerFor(body)) });
   });
   await page.route('http://localhost:8765/seed', (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>seed</title>' }));
@@ -120,6 +125,20 @@ function sse(text) {
   await page.click('#nav a[data-tab=settings]');
   await page.waitForSelector('#s-key');
   check((await page.inputValue('#s-key')) === 'sk-ant-test', 'chave da API preservada');
+  // Diagnóstico da API
+  await page.click('[data-act=diag]');
+  await page.waitForSelector('[data-act=copydiag]', { timeout: 30000 });
+  let diag = await page.textContent('#diag');
+  check((diag.match(/✅/g) || []).length === 5 && diag.includes('Formato de bloco da prova ativa'), 'diagnóstico da API: 5 etapas ok');
+  const diagBodies = apiBodies.slice(-5).map((x) => x.body);
+  check(diagBodies.some((b) => b.fallbacks === 'default') && diagBodies.some((b) => b.output_config?.format?.schema?.properties?.item_sets) && diagBodies.some((b) => !b.stream), 'diagnóstico cobre chamada simples, fallbacks e schema da prova');
+  failFallback = true; expect400 = true;
+  await page.click('[data-act=diag]');
+  await page.waitForSelector('[data-act=copydiag]', { timeout: 60000 });
+  diag = await page.textContent('#diag');
+  failFallback = false; await page.waitForTimeout(300); expect400 = false;
+  check(/❌ 3\. Troca automática/.test(diag) && diag.includes('fallbacks: unexpected field') && /✅ 2\. Resposta em streaming/.test(diag), 'diagnóstico aponta a etapa que falha, com o detalhe da API');
+  await page.screenshot({ path: path.join(OUT, '1b-diag.png'), fullPage: true });
   await page.click('[data-act=save]');
   await page.click('[data-act=test]');
   await page.waitForTimeout(1000);
@@ -241,7 +260,7 @@ function sse(text) {
   const nErr = await idb(async (all) => { const ex = (await all('exams'))[0]; return (await all('questions')).filter((q) => q.examId === ex.id && q.inErrorLog).length; });
   check(!!(await page.$('[data-act=errors]')) === nErr > 0 && (nErr === 0 || (await page.textContent('[data-act=errors]')).length > 0), `caderno de erros coerente com o banco (${nErr} questões)`);
 
-  const cfaBody = apiBodies.find((x) => x.body.output_config?.format);
+  const cfaBody = apiBodies.find((x) => x.body.output_config?.format?.schema?.properties?.cards && x.body.max_tokens > 1000);
   console.log('api url:', cfaBody.url, 'model:', cfaBody.body.model, 'fallbacks:', cfaBody.body.fallbacks, 'beta hdr:', cfaBody.headers['anthropic-beta'], 'browser hdr:', cfaBody.headers['anthropic-dangerous-direct-browser-access'], 'effort:', cfaBody.body.output_config.effort);
   check(cfaBody.body.system.startsWith('You are a senior CFA charterholder') && cfaBody.body.system.includes('exactly 3 options (A, B, C)') && cfaBody.body.system.includes('LaTeX in "latex"') && !!cfaBody.body.output_config.format.schema.properties.formulas.items.properties.latex, 'CFA: prompt do CFA, com LaTeX nas fórmulas');
   const um = cfaBody.body.messages[0].content;
@@ -384,12 +403,22 @@ function sse(text) {
   await page.waitForSelector('#rm-time');
   check((await page.inputValue('#rm-time')) === '07:30', 'horário do lembrete lembrado');
 
+  // ---- 6a. Lembrete de backup ----
+  await page.evaluate(() => { const k = 'cfa-settings'; const s = JSON.parse(localStorage.getItem(k)); s.lastBackup = Date.now() - 10 * 86400000; localStorage.setItem(k, JSON.stringify(s)); });
+  await page.goto('http://localhost:8765/#/');
+  await page.waitForSelector('#bk-remind');
+  check((await page.textContent('#bk-remind')).includes('há 10 dias'), 'Hoje lembra de fazer backup após 7 dias com estudo novo');
+  const [dlR] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=backup]')]);
+  await dlR.cancel();
+  check(!(await page.$('#bk-remind')), 'lembrete some depois do backup');
+
   // ---- 6. Backup: exportar (v2) e importar v1 e v2 ----
   await page.click('#nav a[data-tab=settings]');
   await page.waitForSelector('[data-act=export]');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'backup-v2.json'); await dl.saveAs(bk);
   const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
+  check((await page.textContent('#bk-last')).includes('hoje'), 'Ajustes mostra a data do último backup');
   check(bj.version === 2 && bj.exams.length === 4 && !bj.settings.apiKey, 'backup v2 inclui as provas e não inclui a chave');
   const v1 = path.join(OUT, 'backup-v1.json');
   fs.writeFileSync(v1, JSON.stringify({ app: 'cfa-study', version: 1, settings: { lang: 'pt', level: 'I', examDate: '', newBlocksPerDay: 2, model: 'claude-opus-5-5', theme: 'auto' },
@@ -439,9 +468,11 @@ function sse(text) {
   // Conexão caída: erro com detalhe e nova tentativa automática ao voltar para o app
   p2.on('dialog', (d) => d.accept());
   let drops = 0;
+  let slow = false;
   await p2.route('https://api.anthropic.com/**', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     if (drops < 4) { drops++; return route.abort('internetdisconnected'); } // 1 tentativa + 3 do SDK
+    if (slow) await new Promise((r) => setTimeout(r, 2500));
     await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' }, body: sse(answerFor(JSON.parse(route.request().postData()))) });
   });
   await p2.click('#nav a[data-tab=settings]');
@@ -459,6 +490,26 @@ function sse(text) {
   await p2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await p2.waitForSelector('.steps', { timeout: 30000 });
   check(true, 'ao voltar para o app, o bloco interrompido é gerado de novo sozinho');
+  // Excluir o material enquanto ele é gerado não pode recriar bloco nem cards
+  slow = true;
+  await p2.click('#nav a[data-tab=library]');
+  await p2.waitForSelector('[data-act=mode][data-m=paste]');
+  if (!(await p2.$('#paste-name'))) await p2.click('[data-act=mode][data-m=paste]'); // o painel pode já estar aberto
+  await p2.fill('#paste-name', 'Para excluir');
+  await p2.fill('#paste-text', 'Texto de teste para excluir durante a geração. '.repeat(40));
+  await p2.click('[data-act=paste]');
+  await p2.waitForFunction(() => [...document.querySelectorAll('.ico')].some((e) => /⚙️|⏳/.test(e.textContent)));
+  await p2.locator('section', { hasText: 'Para excluir' }).locator('[data-act=deldoc]').click();
+  await p2.waitForTimeout(4000);
+  const orphans = await p2.evaluate(async () => {
+    const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });
+    const d = req.result; const all = (st) => new Promise((r) => { const q = d.transaction(st).objectStore(st).getAll(); q.onsuccess = () => r(q.result); });
+    const [docs, blocks, cards] = [await all('docs'), await all('blocks'), await all('cards')]; d.close();
+    const ids = new Set(blocks.map((b) => b.id)), dids = new Set(docs.map((x) => x.id));
+    return { blocks: blocks.filter((b) => !dids.has(b.docId)).length, cards: cards.filter((c) => !ids.has(c.blockId)).length, named: blocks.filter((b) => b.docName === 'Para excluir').length };
+  });
+  check(orphans.blocks === 0 && orphans.cards === 0 && orphans.named === 0, `excluir durante a geração não deixa bloco/cards órfãos (${JSON.stringify(orphans)})`);
+  slow = false;
 
   const sw = await page.evaluate(async () => {
     const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);
