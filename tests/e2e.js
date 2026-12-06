@@ -412,6 +412,15 @@ function sse(text) {
   await p2.goto('http://localhost:8765/');
   await p2.waitForSelector('[data-t=custom]');
   check((await p2.textContent('h1')) === 'Qual é a sua prova?', 'instalação nova abre a escolha da prova');
+  check((await p2.$$('#nav a.on')).length === 0 && !!(await p2.$('input[data-change=import]')), 'tela inicial: nenhuma aba marcada e opção de importar backup');
+  await p2.click('#nav a[data-tab=library]');
+  await p2.waitForFunction(() => document.getElementById('toast').textContent.includes('Primeiro escolha'));
+  check((await p2.textContent('h1')) === 'Qual é a sua prova?', 'abas sem prova explicam o que fazer');
+  await p2.click('#nav a[data-tab=settings]');
+  await p2.waitForSelector('#s-key');
+  check(true, 'Ajustes abre mesmo sem prova');
+  await p2.goto('http://localhost:8765/');
+  await p2.waitForSelector('[data-t=I]');
   await p2.click('[data-t=I]'); await p2.click('[data-act=save]');
   await p2.waitForSelector('.exam-pick');
   check((await p2.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'CFA Level I', 'modelo CFA Level I criado');

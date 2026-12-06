@@ -966,7 +966,8 @@ async function viewSettings() {
       <button class="btn" data-act="ics">Adicionar lembrete ao calendário</button>
       <p class="muted small">Cria um evento diário no Calendário do iPhone, com alerta no horário escolhido. Notificação do próprio app exigiria um servidor (ver Fase 4 no roadmap).</p>
     </section>
-    <section class="card"><h2>Instalar no iPhone</h2><p class="small">No Safari: botão Compartilhar → <b>Adicionar à Tela de Início</b>. Assim o app abre em tela cheia, funciona offline e o iOS não apaga seus dados.</p></section>
+    <section class="card"><h2>Instalar no iPhone</h2><p class="small">No Safari: botão Compartilhar → <b>Adicionar à Tela de Início</b>. Assim o app abre em tela cheia, funciona offline e o iOS não apaga seus dados.</p>
+      <p class="muted small">O app instalado guarda os dados separado do Safari. Para levar o que você já fez: exporte o backup no Safari e importe no app (a chave da API precisa ser colocada de novo).</p></section>
   `, {
     save: () => {
       settings.set({
@@ -1084,9 +1085,9 @@ function parseTopics(txt) {
 }
 
 async function viewExam(id) {
-  setNav('settings');
   const editing = id && id !== 'new' ? examsById[id] : null;
   const first = !exams.length;
+  setNav(first ? '' : 'settings'); // primeira vez: nenhuma aba marcada (não é a tela de Ajustes)
   const back = () => (first ? null : history.back());
   const header = (title) => `<header class="top">${first ? '' : '<button class="back" data-act="back">‹</button>'}<h1 class="sm">${esc(title)}</h1></header>`;
 
@@ -1096,9 +1097,16 @@ async function viewExam(id) {
       ${first ? '<p>Escolha um modelo pronto ou monte a sua. Dá para estudar para várias provas em paralelo.</p>' : ''}
       ${['I', 'II', 'III'].map((l) => `<button class="item" data-act="tpl" data-t="${l}"><span class="grow"><b>CFA Level ${l}</b><br><span class="muted small">Modelo pronto: matérias e pesos do CFA, 3 alternativas</span></span><span class="chev">›</span></button>`).join('')}
       <button class="item" data-act="tpl" data-t="custom"><span class="grow"><b>Prova personalizada</b><br><span class="muted small">Do zero: você define matérias, pesos e formato</span></span><span class="chev">›</span></button>
-      <button class="item" data-act="tpl" data-t="ai"><span class="grow"><b>Criar com IA</b><br><span class="muted small">Cole o edital ou a ementa; a IA sugere matérias e pesos para você revisar</span></span><span class="chev">›</span></button>
-    </section>`, {
+      <button class="item" data-act="tpl" data-t="ai"><span class="grow"><b>Criar com IA</b><br><span class="muted small">Envie ou cole o edital, a ementa ou o sumário; a IA sugere matérias e pesos para você revisar</span></span><span class="chev">›</span></button>
+    </section>
+    ${first ? `<section class="card">
+      <h2>Já usava o app no Safari?</h2>
+      <p class="small">No iPhone, o app da Tela de Início guarda os dados separado do Safari. Para trazer suas provas e seu progresso: no Safari, abra Ajustes → <b>Exportar backup</b> e salve em Arquivos; depois importe aqui.</p>
+      <label class="btn file">Importar backup<input type="file" accept=".json,application/json" data-change="import" hidden></label>
+      <p class="muted small">A chave da API não vai no backup: coloque de novo em Ajustes.</p>
+    </section>` : ''}`, {
     back,
+    import: (el) => importBackup(el.files[0]),
     tpl: (el) => {
       const t = el.dataset.t;
       if (t === 'ai') return aiStep();
@@ -1239,7 +1247,10 @@ async function route() {
     examsById = Object.fromEntries(exams.map((e) => [e.id, e]));
     exam = examsById[settings.get().activeExam] || exams[0] || null;
     if (name === 'exam') await viewExam(arg);
-    else if (!exam && name !== 'settings') await viewExam('new'); // primeira vez: escolher a prova
+    else if (!exam && name !== 'settings') { // primeira vez: escolher a prova antes de usar as outras telas
+      if (name) toast('Primeiro escolha ou crie uma prova.');
+      await viewExam('new');
+    }
     else if (name === 'library') await viewLibrary();
     else if (name === 'block') await viewBlock(arg);
     else if (name === 'review') await viewReview();
