@@ -127,3 +127,4 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 .why { color: var(--accent); }
 .tex { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .vignette { margin: 4px 0 10px; } .vignette summary { font-weight: 600; cursor: pointer; color: var(--accent); }
+.warnbox { border-left: 4px solid var(--gold); }

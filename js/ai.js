@@ -180,8 +180,19 @@ async function call(params) {
   }
 }
 
+// Bloco "sem material": a IA escreve a partir do conhecimento consagrado do assunto (sem texto-fonte).
+const NO_SOURCE = `There is no source document for this block. Write the study unit from well-established, mainstream knowledge of the subject, at the depth of a good university course. Prefer consensus views; when a point is debated, say so and name the tradition or author behind each view. Do not invent quotations, page numbers, dates or bibliographic details: if unsure, state the idea without attributing it to a specific passage.`;
+
 export async function generateBlock(block, exam) {
-  const user = `${exam.name} — topic: ${topicName(exam, block.topic)}.
+  const user = block.kind === 'ai'
+    ? `${exam.name} — topic: ${topicName(exam, block.topic)}.
+Study unit: "${block.title.replace(/^\d+\.\s*/, '')}".
+Scope: ${block.text}
+
+${NO_SOURCE}
+
+${langInstruction(exam)}`
+    : `${exam.name} — topic: ${topicName(exam, block.topic)}.
 Source document: "${block.docName}", ${block.kind === 'slides' ? 'slides' : 'pages'} ${block.pageFrom}-${block.pageTo}.
 
 <source>
@@ -253,6 +264,22 @@ const SPEC_SCHEMA = {
     style: { type: 'string' },
   },
 };
+
+// Planeja blocos "sem material" para uma matéria: do básico ao avançado, cada um com título e escopo.
+const PLAN_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['blocks'],
+  properties: { blocks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['title', 'scope'], properties: { title: { type: 'string' }, scope: { type: 'string' } } } } },
+};
+
+export async function planTopic(exam, topic, focus, n) {
+  const { text } = await call({
+    max_tokens: 6000,
+    system: `You plan study blocks for a learner who has no source material and will study from AI-written units. Split the requested subject into exactly ${n} blocks of 15-20 minutes each, ordered from foundations to more advanced ideas, without overlap. For each block: "title" (short) and "scope" (2-4 sentences: what it covers, and the key concepts, authors, works or examples it must include). Stay within mainstream, well-established knowledge. ${langInstruction(exam)}`,
+    messages: [{ role: 'user', content: `Study plan: "${exam.name}". Subject: ${topic}.${focus ? `\nFocus requested by the learner: ${focus}` : ''}${exam.style?.trim() ? `\nNotes from the learner: ${exam.style.trim()}` : ''}` }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
+  });
+  return (JSON.parse(text).blocks || []).filter((b) => b.title && b.scope).slice(0, n);
+}
 
 export async function suggestExam(syllabus) {
   const { text } = await call({

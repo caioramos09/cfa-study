@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -21,6 +21,7 @@ const optLabel = (q, j) => (q.tf ? '' : `<b>${LETTERS[j]}</b> `);
 const ansName = (q) => (q.essay ? 'dissertativa' : q.tf ? esc(q.options[q.correct]) : LETTERS[q.correct]);
 // Item set: caso-base mostrado acima da questão (aberto na primeira questão do caso).
 const vignetteHtml = (q, open) => (q.vignette ? `<details class="vignette" ${open ? 'open' : ''}><summary>Caso${open ? '' : ' (o mesmo da anterior)'}</summary><div class="src">${nl(q.vignette)}</div></details>` : '');
+const srcLabel = (b) => (b.kind === 'ai' ? 'sem material' : `${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo}`);
 const fmtLabel = (e) => (e.format === 'tf' ? 'certo/errado' : `${e.options} alternativas${e.format === 'itemset' ? ', item set' : e.format === 'essay' ? ' + dissertativas' : ''}`);
 
 let handlers = {};
@@ -279,7 +280,7 @@ function blockRow(b) { // b.why: motivo da sugestão (só na tela Hoje)
   const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
   return `<button class="item" data-act="open" data-id="${b.id}">
     <span class="ico">${b.studiedAt ? '✅' : icon}</span>
-    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo} · ~${Math.max(10, Math.round(b.words / 120))} min</span>${b.why ? `<br><span class="why small">💡 ${esc(b.why)}</span>` : ''}</span>
+    <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${srcLabel(b)} · ~${Math.max(10, Math.round(b.words / 120))} min</span>${b.why ? `<br><span class="why small">💡 ${esc(b.why)}</span>` : ''}</span>
     <span class="chev">›</span></button>`;
 }
 
@@ -307,6 +308,13 @@ async function viewLibrary() {
         <div class="row gap"><button class="btn" data-act="paste">Criar blocos</button>
         ${exam.kind === 'cfa' ? '<button class="btn small" data-act="sample">Usar texto de exemplo (CFA Level II)</button>' : ''}</div>
       </details>
+      <details><summary class="small">Ou gerar sem material (a IA escreve o conteúdo)</summary>
+        <p class="muted small">Para temas amplos e consagrados. A IA planeja os blocos da matéria escolhida acima e escreve cada um pelo que já sabe do assunto (não segue um livro específico; confira em fontes).</p>
+        <input id="ns-focus" placeholder="Foco (opcional). Ex.: silogismo aristotélico">
+        <label class="lbl">Quantos blocos</label>
+        <select id="ns-n">${[1, 3, 5, 8].map((n) => `<option ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <button class="btn" data-act="nosource">Planejar com IA</button>
+      </details>
       <div id="up-status"></div>
     </section>
     ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p><button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
@@ -332,6 +340,29 @@ async function viewLibrary() {
       const name = document.getElementById('paste-name').value.trim() || `Texto colado ${new Date().toLocaleDateString('pt-BR')}`;
       if (text.split(/\s+/).length < 50) return toast('Cole um texto um pouco maior (pelo menos ~50 palavras).');
       handleUpload([new File([text], name.replace(/[\\/]/g, '-') + '.txt', { type: 'text/plain' })], document.getElementById('up-topic').value);
+    },
+    nosource: async (el) => {
+      if (!settings.get().apiKey) return toast('Configure a chave da API em Ajustes.');
+      const topic = document.getElementById('up-topic').value;
+      const focus = document.getElementById('ns-focus').value.trim();
+      const n = +document.getElementById('ns-n').value;
+      const examId = exam.id;
+      el.disabled = true; el.textContent = 'Planejando…';
+      try {
+        const plan = await planTopic(exam, topicName(exam, topic), focus, n);
+        if (!plan.length) throw new Error('a IA não devolveu um plano.');
+        const now = Date.now();
+        const name = `${topicName(exam, topic)}${focus ? `: ${focus}` : ''} (sem material)`;
+        const doc = { id: uid(), examId, name, topic, kind: 'ai', pages: 0, addedAt: now };
+        const blocks = plan.map((p, i) => ({
+          id: uid(), examId, docId: doc.id, docName: name, topic, kind: 'ai', order: i, createdAt: now,
+          title: `${i + 1}. ${p.title}`, text: p.scope, words: 1800, pageFrom: 0, pageTo: 0, status: 'raw',
+        }));
+        await db.put('docs', doc);
+        await db.putMany('blocks', blocks);
+        if (confirm(`${blocks.length} bloco(s) planejados para "${name}". Gerar o conteúdo agora? (usa a API do Claude)`)) await queue.add(blocks.map((b) => b.id));
+        viewLibrary();
+      } catch (e) { toast(e.message, 5000); el.disabled = false; el.textContent = 'Planejar com IA'; }
     },
     sample: async () => {
       // Texto de exemplo para testar sem material próprio (exemplos/, escrito para o app).
@@ -408,7 +439,7 @@ async function viewBlock(id) {
         <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
       </section>
       ${editorSection(ed)}
-      <section class="card"><h2>Texto original</h2><div class="src">${nl(b.text)}</div></section>
+      <section class="card"><h2>${b.kind === 'ai' ? 'Escopo (sem material)' : 'Texto original'}</h2><div class="src">${nl(b.text)}</div></section>
     `, {
       back: () => history.back(),
       gen: async () => { await queue.add([id]); viewBlock(id); },
@@ -435,13 +466,14 @@ async function viewBlock(id) {
   const answers = {};
 
   const lessonHtml = () => `
+    ${b.kind === 'ai' ? '<section class="card warnbox"><p class="small">🧠 Gerado sem material, pelo conhecimento geral da IA. Confira pontos importantes em boas fontes.</p></section>' : ''}
     ${L.los?.length ? `<section class="card"><h3>LOS</h3><ul>${L.los.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     <section class="card"><h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>
     ${L.key_concepts?.length ? `<section class="card"><h3>Conceitos-chave</h3><dl>${L.key_concepts.map((k) => `<dt>${esc(k.term)}</dt><dd>${esc(k.explanation)}</dd>`).join('')}</dl></section>` : ''}
     ${L.formulas?.length ? `<section class="card"><h3>Fórmulas</h3>${L.formulas.map((f) => `<div class="formula"><b>${esc(f.name)}</b><code ${f.latex ? `data-tex="${esc(f.latex)}"` : ''}>${esc(f.formula)}</code><span class="muted small">${esc(f.variables)}</span></div>`).join('')}</section>` : ''}
     ${L.exam_traps?.length ? `<section class="card trap"><h3>Pegadinhas de prova</h3><ul>${L.exam_traps.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     ${L.mnemonic ? `<section class="card"><h3>Para lembrar</h3><p>${esc(L.mnemonic)}</p></section>` : ''}
-    <details class="card"><summary>Texto original (${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo})</summary><div class="src">${nl(b.text)}</div></details>`;
+    <details class="card"><summary>${b.kind === 'ai' ? 'Escopo do bloco' : `Texto original (${srcLabel(b)})`}</summary><div class="src">${nl(b.text)}</div></details>`;
 
   const essayHtml = (q, i) => {
     const a = answers[q.id];

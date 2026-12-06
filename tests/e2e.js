@@ -31,6 +31,7 @@ function answerFor(body) {
   const sc = body.output_config?.format?.schema;
   if (!sc) return 'OK';
   if (sc.properties.topics) return JSON.stringify(spec);
+  if (sc.properties.blocks) return JSON.stringify({ blocks: [1, 2, 3].map((i) => ({ title: `Parte ${i}`, scope: i === 1 ? 'Elementos do crime: fato típico, ilicitude e culpabilidade.' : `Escopo ${i}.` })) });
   if (sc.properties.criteria) return JSON.stringify(grade);
   const n = +((body.system.match(/exactly (\d) options/) || [])[1] || 3);
   const g = mkGen(n);
@@ -261,6 +262,27 @@ function sse(text) {
   await page.click('#nav a[data-tab=mock]');
   await page.waitForSelector('#mk-n');
   check((await page.textContent('main')).includes('~180 s por questão'), 'simulado usa segundos da prova');
+
+  // Gerar sem material (a IA planeja e escreve os blocos)
+  await page.click('#nav a[data-tab=library]');
+  await page.waitForSelector('#up-topic');
+  await page.selectOption('#up-topic', 'DP');
+  await page.click('text=Ou gerar sem material');
+  await page.fill('#ns-focus', 'Teoria do crime');
+  await page.selectOption('#ns-n', '3');
+  await page.click('[data-act=nosource]');
+  await page.waitForFunction(() => [...document.querySelectorAll('details > summary > b')].some((b) => b.textContent.includes('(sem material)')));
+  await page.waitForFunction(() => ![...document.querySelectorAll('.ico')].some((e) => /⏳|⚙️|⚪/.test(e.textContent)), null, { timeout: 30000 });
+  const planBody = apiBodies.filter((x) => x.body.output_config?.format?.schema?.properties?.blocks).pop();
+  check(!!planBody && planBody.body.system.includes('exactly 3 blocks') && planBody.body.messages[0].content.includes('Teoria do crime'), 'sem material: plano pedido à IA com foco e nº de blocos');
+  const nsGen = apiBodies.filter((x) => x.body.output_config?.format?.schema?.properties?.mcqs && x.body.messages[0].content.includes('There is no source document') && x.body.messages[0].content.includes('Parte 1')).pop();
+  check(!!nsGen && !nsGen.body.messages[0].content.includes('<source>') && nsGen.body.messages[0].content.includes('Scope: Elementos do crime'), 'sem material: geração sem texto-fonte, com escopo e aviso para não inventar');
+  check((await page.$$eval('.item', (e) => e.filter((x) => x.textContent.includes('sem material')).length)) === 3, 'sem material: 3 blocos criados e gerados');
+  await page.locator('.item', { hasText: 'sem material' }).first().click();
+  await page.waitForSelector('.steps');
+  await page.click('[data-act=next]');
+  check((await page.textContent('main')).includes('Gerado sem material'), 'bloco sem material avisa para conferir em fontes');
+  await page.screenshot({ path: path.join(OUT, '10b-nosource.png'), fullPage: true });
 
   // ---- 4. Prova certo/errado criada com IA ----
   await page.goto('http://localhost:8765/#/exam/new');

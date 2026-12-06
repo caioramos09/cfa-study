@@ -92,6 +92,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 
 ### Fase 3: Refinos 🟢
 - 🟢 Criar cards manualmente (também funciona sem IA)
+- 🟢 Gerar sem material: a IA planeja N blocos de uma matéria (do básico ao avançado) e escreve cada um pelo conhecimento consagrado do assunto, com aviso para conferir em fontes. Para temas amplos (ex.: compêndio de trivium e quadrivium)
 - 🟢 Colar texto na Biblioteca (sem arquivo), com um texto de exemplo do CFA Level II (Free Cash Flow Valuation) para testar sem material
 - 🟢 Editar e excluir cards (inclusive os da IA) e excluir questões ruins, na tela do bloco
 - 🟢 Fórmulas com renderização matemática (KaTeX local, offline; a IA manda LaTeX e o texto puro fica de reserva)
@@ -135,6 +136,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Lembrete | O iOS só entrega notificação de PWA por Web Push, que exige servidor. Pela diretriz (sem backend), o lembrete é um evento recorrente no Calendário (.ics, horário local, alerta na hora) |
 | Texto de exemplo | Escrito para o app (não é cópia do currículo oficial), em `exemplos/`. O botão só aparece em provas CFA |
 | Arquivo no "Criar com IA" | De PDFs, lê só as 40 primeiras páginas (onde fica o sumário de um livro) e mostra o texto para conferir antes de enviar à IA |
+| Gerar sem material | A IA primeiro planeja os blocos (título + escopo, 1/3/5/8) e depois gera cada um com o mesmo prompt da prova, trocando o texto-fonte por uma instrução: visões consagradas, citar a tradição/autor quando houver debate, não inventar citações nem referências. O bloco mostra o aviso "gerado sem material" |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -183,3 +185,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Fase 4 avaliada e documentada (não executada: exige backend/custo). Roadmap com o que testar no iPhone. |
 | 06/12/2026 | Biblioteca: colar texto + texto de exemplo do CFA Level II para testar sem material. |
 | 06/12/2026 | "Criar com IA" aceita arquivo (PDF/PPTX/TXT) e sumário de livro (capítulos viram matérias, peso pelas páginas). |
+| 06/12/2026 | Gerar sem material: a IA planeja e escreve blocos de uma matéria a partir do conhecimento geral do assunto. |
