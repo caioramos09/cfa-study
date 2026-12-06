@@ -1,8 +1,8 @@
 import { db, uid, settings, legacySettings } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, MODELS } from './ai.js';
-import { cfaExam, blankExam, topicName, topicWeight, LANGS } from './topics.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, MODELS } from './ai.js';
+import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
 const DAY = 86400000;
@@ -18,7 +18,10 @@ let exams = [];
 let examsById = {};
 const mine = (rows) => rows.filter((r) => r.examId === exam?.id);
 const optLabel = (q, j) => (q.tf ? '' : `<b>${LETTERS[j]}</b> `);
-const ansName = (q) => (q.tf ? esc(q.options[q.correct]) : LETTERS[q.correct]);
+const ansName = (q) => (q.essay ? 'dissertativa' : q.tf ? esc(q.options[q.correct]) : LETTERS[q.correct]);
+// Item set: caso-base mostrado acima da questão (aberto na primeira questão do caso).
+const vignetteHtml = (q, open) => (q.vignette ? `<details class="vignette" ${open ? 'open' : ''}><summary>Caso${open ? '' : ' (o mesmo da anterior)'}</summary><div class="src">${nl(q.vignette)}</div></details>` : '');
+const fmtLabel = (e) => (e.format === 'tf' ? 'certo/errado' : `${e.options} alternativas${e.format === 'itemset' ? ', item set' : e.format === 'essay' ? ' + dissertativas' : ''}`);
 
 let handlers = {};
 let view = { name: '', cleanup: null };
@@ -140,6 +143,7 @@ async function saveGenerated(block, data) {
   await db.putMany('questions', (data.mcqs || []).map((q) => ({
     id: uid(), examId: block.examId, blockId: block.id, topic: block.topic, stem: q.stem, options: q.options, correct: q.correct,
     explanation: q.explanation, difficulty: q.difficulty, tf: !!q.tf, attempts: 0, wrong: 0, inErrorLog: false,
+    ...(q.vignette ? { vignette: q.vignette, setNo: q.setNo } : {}), ...(q.essay ? { essay: true, rubric: q.rubric } : {}),
   })));
   await db.put('blocks', block);
 }
@@ -397,9 +401,11 @@ async function viewBlock(id) {
 
   // Fluxo: pré-teste → micro-aula → recordação livre → quiz → fim.
   const L = b.lesson;
-  const qsShuffled = shuffle(qs);
-  const pre = qsShuffled.slice(0, Math.min(2, Math.max(0, qs.length - 2)));
-  const post = qsShuffled.slice(pre.length);
+  // Pré-teste só com questões objetivas; no quiz, as do mesmo caso ficam juntas e as dissertativas vão por último.
+  const objective = shuffle(qs.filter((q) => !q.essay));
+  const pre = objective.slice(0, Math.min(2, Math.max(0, objective.length - 2)));
+  const post = [...objective.slice(pre.length).sort((x, y) => (x.setNo ?? 0) - (y.setNo ?? 0)), ...qs.filter((q) => q.essay)];
+  const drafts = {};
   Object.assign(ed, { qs, also: [pre, post] });
   let step = b.studiedAt ? 'lesson' : (pre.length ? 'pre' : 'lesson');
   const answers = {};
@@ -413,10 +419,31 @@ async function viewBlock(id) {
     ${L.mnemonic ? `<section class="card"><h3>Para lembrar</h3><p>${esc(L.mnemonic)}</p></section>` : ''}
     <details class="card"><summary>Texto original (${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo})</summary><div class="src">${nl(b.text)}</div></details>`;
 
-  const qHtml = (q, i, phase) => {
+  const essayHtml = (q, i) => {
+    const a = answers[q.id];
+    const max = (q.rubric || []).reduce((t, r) => t + r.points, 0);
+    const model = `<div class="expl"><b>Resposta-modelo</b><br>${nl(q.explanation)}
+      ${q.rubric?.length ? `<br><b>Rubrica</b><ul>${q.rubric.map((r) => `<li>${esc(r.criterion)} (${r.points} pt)</li>`).join('')}</ul>` : ''}</div>`;
+    let res = '';
+    if (a?.res) {
+      res = `<div class="expl essay-res"><b>Nota: ${a.res.score}/${a.res.max}</b> ${a.ok ? '✅' : '❌'}
+        <ul>${a.res.rows.map((r) => `<li>${esc(r.criterion)}: <b>${r.awarded}/${r.max}</b>. ${esc(r.comment)}</li>`).join('')}</ul>${nl(a.res.feedback)}</div>${model}`;
+    } else if (a?.self) res = model;
+    return `<section class="card q">
+      <p class="muted small">Questão ${i + 1} · dissertativa${max ? ` · ${max} pontos` : ''}</p>
+      <p class="stem">${nl(q.stem)}</p>
+      ${a?.text !== undefined ? `<div class="src">${nl(a.text)}</div>` : `<textarea data-essay="${esc(q.id)}" rows="8" placeholder="Sua resposta (como na prova: direto ao ponto, com justificativa)">${esc(drafts[q.id] || '')}</textarea>`}
+      ${a?.res ? '' : `<div class="row gap"><button class="btn" data-act="gradeessay" data-q="${esc(q.id)}">Corrigir com IA</button><button class="btn small" data-act="showmodel" data-q="${esc(q.id)}">Ver resposta-modelo</button></div>`}
+      ${res}
+    </section>`;
+  };
+
+  const qHtml = (q, i, phase, list) => {
+    if (q.essay) return essayHtml(q, i);
     const a = answers[q.id];
     return `<section class="card q">
       <p class="muted small">${phase === 'pre' ? 'Pré-teste: chute sem medo, errar antes de estudar ajuda a fixar' : `Questão ${i + 1}`}</p>
+      ${vignetteHtml(q, list.findIndex((x) => x.vignette === q.vignette) === i)}
       <p class="stem">${nl(q.stem)}</p>
       ${q.options.map((o, j) => {
         let cls = '';
@@ -429,11 +456,12 @@ async function viewBlock(id) {
 
   const steps = ['pre', 'lesson', 'recall', 'quiz', 'done'].filter((s) => s !== 'pre' || pre.length).filter((s) => s !== 'quiz' || post.length);
   const draw = () => {
+    document.querySelectorAll('textarea[data-essay]').forEach((t) => { drafts[t.dataset.essay] = t.value; });
     const idx = steps.indexOf(step);
     const progress = `<div class="steps">${steps.map((s, i) => `<i class="${i <= idx ? 'on' : ''}"></i>`).join('')}</div>`;
     let body = '';
     let nextLabel = 'Continuar';
-    if (step === 'pre') { body = pre.map((q, i) => qHtml(q, i, 'pre')).join(''); nextLabel = 'Ir para a micro-aula'; }
+    if (step === 'pre') { body = pre.map((q, i) => qHtml(q, i, 'pre', pre)).join(''); nextLabel = 'Ir para a micro-aula'; }
     if (step === 'lesson') { body = lessonHtml(); nextLabel = b.studiedAt ? 'Refazer recordação e quiz' : 'Já li: testar memória'; }
     if (step === 'recall') {
       body = `<section class="card"><h3>Recordação livre</h3>
@@ -444,10 +472,10 @@ async function viewBlock(id) {
         <div id="cmp"></div></section>`;
       nextLabel = post.length ? 'Ir para o quiz' : 'Concluir bloco';
     }
-    if (step === 'quiz') { body = post.map((q, i) => qHtml(q, i, 'quiz')).join(''); nextLabel = 'Concluir bloco'; }
+    if (step === 'quiz') { body = post.map((q, i) => qHtml(q, i, 'quiz', post)).join(''); nextLabel = 'Concluir bloco'; }
     if (step === 'done') {
       const all = [...pre, ...post];
-      const right = all.filter((q) => answers[q.id] === q.correct).length;
+      const right = all.filter((q) => (q.essay ? answers[q.id]?.ok : answers[q.id] === q.correct)).length;
       body = `<section class="card hero"><h2>Bloco concluído ✅</h2>
         <p>${all.length ? `Acertos: <b>${right}/${all.length}</b>. ` : ''}${cards.length} cards entraram na sua revisão espaçada.</p>
         <p class="muted small">A primeira revisão aparece amanhã. É ela que segura o conteúdo.</p>
@@ -468,6 +496,19 @@ async function viewBlock(id) {
         await recordAnswer(q, answers[q.id] === q.correct, step === 'pre');
         draw();
       },
+      gradeessay: async (el) => {
+        const q = post.find((x) => x.id === el.dataset.q);
+        const text = (document.querySelector(`textarea[data-essay="${CSS.escape(q.id)}"]`)?.value || '').trim();
+        if (text.length < 10) return toast('Escreva sua resposta antes de corrigir.');
+        el.disabled = true; el.textContent = 'Corrigindo…';
+        try {
+          const res = await gradeEssay(q, text, examsById[b.examId] || exam);
+          answers[q.id] = { text, res, ok: res.max > 0 && res.score / res.max >= 0.7 };
+          await recordAnswer(q, answers[q.id].ok);
+        } catch (e) { toast(e.message, 5000); }
+        draw();
+      },
+      showmodel: (el) => { answers[el.dataset.q] = { ...answers[el.dataset.q], self: true }; draw(); },
       compare: () => {
         document.getElementById('cmp').innerHTML = `<h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
           <p class="muted small">O que você não lembrou é exatamente o que mais precisa revisar.</p>`;
@@ -563,7 +604,7 @@ async function finishBlock(b, cards) {
 
 async function recordAnswer(q, correct, pretest = false) {
   q.attempts = (q.attempts || 0) + 1;
-  if (!correct) { q.wrong = (q.wrong || 0) + 1; if (!pretest) q.inErrorLog = true; } else if (q.inErrorLog) q.inErrorLog = false;
+  if (!correct) { q.wrong = (q.wrong || 0) + 1; if (!pretest && !q.essay) q.inErrorLog = true; } else if (q.inErrorLog) q.inErrorLog = false;
   q.lastAt = Date.now();
   await db.put('questions', q);
   await db.put('log', { type: 'question', ts: Date.now(), examId: q.examId, qid: q.id, topic: q.topic, correct, pretest });
@@ -633,9 +674,9 @@ async function viewErrors() {
 // ---------- SIMULADO ----------
 async function viewMock() {
   setNav('mock');
-  const [qs, blocks, log] = await Promise.all([db.all('questions').then(mine), db.all('blocks').then(mine), db.all('log').then(mine)]);
+  const [qs, blocks, log] = await Promise.all([db.all('questions').then((r) => mine(r).filter((q) => !q.essay)), db.all('blocks').then(mine), db.all('log').then(mine)]);
   const studied = new Set(blocks.filter((b) => b.studiedAt).map((b) => b.id));
-  const pool = qs.filter((q) => studied.has(q.blockId));
+  const pool = qs.filter((q) => studied.has(q.blockId)); // dissertativas ficam fora do simulado (qs já vem sem elas)
   const mocks = log.filter((l) => l.type === 'mock').sort((a, b) => b.ts - a.ts).slice(0, 5);
   render(`
     <header class="top"><h1>Simulado</h1><span class="chip">${esc(exam.name)}</span></header>
@@ -705,7 +746,7 @@ function runQuiz(qs, { title, timed, secs: perQ = exam.secsPerQ, mock, onEnd }) 
       <section class="card"><h3>Correção</h3>${qs.map((q, k) => {
         const a = answers[q.id];
         return `<details class="mini"><summary>${a === q.correct ? '✅' : '❌'} ${k + 1}. ${esc(q.stem.slice(0, 90))}${q.stem.length > 90 ? '…' : ''}</summary>
-          <p class="stem">${nl(q.stem)}</p>${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : (j === a ? 'wrong' : '')}">${optLabel(q, j)}${esc(o)}</div>`).join('')}
+          ${vignetteHtml(q, true)}<p class="stem">${nl(q.stem)}</p>${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : (j === a ? 'wrong' : '')}">${optLabel(q, j)}${esc(o)}</div>`).join('')}
           <div class="expl">${nl(q.explanation)}</div></details>`;
       }).join('')}</section>
       <button class="btn primary wide" data-act="end">Concluir</button>
@@ -720,6 +761,7 @@ function runQuiz(qs, { title, timed, secs: perQ = exam.secsPerQ, mock, onEnd }) 
       <header class="top"><button class="back" data-act="quit">‹</button><h1 class="sm">${esc(title)} · ${i + 1}/${qs.length}</h1>${timed ? '<span class="chip" id="clock"></span>' : ''}</header>
       <section class="card q">
         <p class="muted small">${esc(topicName(exam, q.topic))}</p>
+        ${vignetteHtml(q, true)}
         <p class="stem">${nl(q.stem)}</p>
         ${q.options.map((o, j) => {
           let cls = a === j ? 'sel' : '';
@@ -811,7 +853,7 @@ async function viewSettings() {
     <section class="card">
       <h2>Prova ativa</h2>
       ${exam ? `${examPicker()}
-      <p class="muted small">${exam.topics.length} matérias · ${exam.format === 'tf' ? 'certo/errado' : `${exam.options} alternativas`} · ${exam.secsPerQ} s/questão${exam.examDate ? ` · prova em ${esc(new Date(exam.examDate + 'T12:00:00').toLocaleDateString('pt-BR'))}` : ''}</p>
+      <p class="muted small">${exam.topics.length} matérias · ${fmtLabel(exam)} · ${exam.secsPerQ} s/questão${exam.examDate ? ` · prova em ${esc(new Date(exam.examDate + 'T12:00:00').toLocaleDateString('pt-BR'))}` : ''}</p>
       <div class="row gap"><button class="btn" data-act="editexam">Editar prova</button><button class="btn" data-act="newexam">Nova prova</button></div>`
       : '<button class="btn" data-act="newexam">Criar prova</button>'}
       <p class="muted small">Idioma do conteúdo, data da prova, blocos por dia e formato das questões são definidos em cada prova.</p>
@@ -892,7 +934,6 @@ async function importBackup(file) {
 }
 
 // ---------- PROVA (criar / editar) ----------
-const fmtValue = (e) => (e.format === 'tf' ? 'tf' : String(e.options));
 const topicsText = (e) => e.topics.map((t) => `${t.code} | ${t.name} | ${t.weight}`).join('\n');
 
 // Uma matéria por linha: "CÓDIGO | Nome | Peso" (ou "Nome | Peso"; o código é gerado).
@@ -972,8 +1013,9 @@ async function viewExam(id) {
       <textarea id="ex-topics" rows="8" placeholder="CIV | Direito Civil | 15&#10;PEN | Direito Penal | 10">${esc(topicsText(d))}</textarea>
       ${editing ? '<p class="muted small">Mudar um código desliga os materiais já enviados daquela matéria.</p>' : ''}
       <label class="lbl">Formato das questões</label>
-      <select id="ex-fmt">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${fmtValue(d) === String(n) ? 'selected' : ''}>Múltipla escolha: ${n} alternativas</option>`).join('')}
-        <option value="tf" ${fmtValue(d) === 'tf' ? 'selected' : ''}>Certo / errado</option></select>
+      <select id="ex-fmt">${FORMATS.map(([v, l]) => `<option value="${v}" ${v === d.format ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="lbl">Alternativas por questão (não vale para certo/errado)</label>
+      <select id="ex-opts">${[2, 3, 4, 5].map((n) => `<option ${n === +d.options ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label class="lbl">Segundos por questão no simulado</label>
       <input id="ex-secs" type="number" min="10" max="900" value="${+d.secsPerQ || 120}">
       <label class="lbl">Idioma do conteúdo gerado</label>
@@ -998,7 +1040,7 @@ async function viewExam(id) {
       const f = val('ex-fmt');
       const ex = {
         ...d, id: d.id || uid(), createdAt: d.createdAt || Date.now(), name, topics,
-        format: f === 'tf' ? 'tf' : 'mcq', options: f === 'tf' ? 2 : +f,
+        format: f, options: f === 'tf' ? 2 : +val('ex-opts'),
         secsPerQ: Math.max(10, +val('ex-secs') || 120), lang: val('ex-lang'), examDate: val('ex-date'),
         newBlocksPerDay: Math.max(1, +val('ex-new') || 2), style: val('ex-style').trim(),
       };

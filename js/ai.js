@@ -30,10 +30,30 @@ const TF_ITEM = {
   },
 };
 
+const ESSAY_ITEM = {
+  type: 'object', additionalProperties: false, required: ['prompt', 'model_answer', 'rubric'],
+  properties: {
+    prompt: { type: 'string' },
+    model_answer: { type: 'string' },
+    rubric: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['criterion', 'points'], properties: { criterion: { type: 'string' }, points: { type: 'number' } } } },
+  },
+};
+const SET_ITEM = {
+  type: 'object', additionalProperties: false, required: ['vignette', 'questions'],
+  properties: { vignette: { type: 'string' }, questions: { type: 'array', items: MCQ_ITEM } },
+};
+// Campos de questões conforme o formato da prova.
+function questionProps(exam) {
+  if (exam.format === 'tf') return { mcqs: { type: 'array', items: TF_ITEM } };
+  if (exam.format === 'itemset') return { item_sets: { type: 'array', items: SET_ITEM } };
+  if (exam.format === 'essay') return { mcqs: { type: 'array', items: MCQ_ITEM }, essays: { type: 'array', items: ESSAY_ITEM } };
+  return { mcqs: { type: 'array', items: MCQ_ITEM } };
+}
+
 const schemaFor = (exam) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'los', 'summary', 'key_concepts', 'formulas', 'exam_traps', 'mnemonic', 'recall_prompt', 'cards', 'mcqs'],
+  required: ['title', 'los', 'summary', 'key_concepts', 'formulas', 'exam_traps', 'mnemonic', 'recall_prompt', 'cards', ...Object.keys(questionProps(exam))],
   properties: {
     title: { type: 'string' },
     los: { type: 'array', items: { type: 'string' } },
@@ -56,11 +76,11 @@ const schemaFor = (exam) => ({
         properties: { type: { type: 'string', enum: ['qa', 'cloze', 'formula'] }, front: { type: 'string' }, back: { type: 'string' } },
       },
     },
-    mcqs: { type: 'array', items: exam.format === 'tf' ? TF_ITEM : MCQ_ITEM },
+    ...questionProps(exam),
   },
 });
 
-const CFA_SYSTEM = `You are a senior CFA charterholder and instructor who also applies evidence-based learning science (retrieval practice, spaced repetition, the minimum information principle, elaboration).
+const CFA_HEAD = `You are a senior CFA charterholder and instructor who also applies evidence-based learning science (retrieval practice, spaced repetition, the minimum information principle, elaboration).
 
 You turn one chunk of CFA curriculum material into a compact study unit. Rules:
 - Ground everything in the provided source text. You may add standard CFA curriculum knowledge only to clarify, never to contradict the source.
@@ -72,22 +92,32 @@ You turn one chunk of CFA curriculum material into a compact study unit. Rules:
 - "exam_traps": the specific mistakes and confusions the exam exploits for this content.
 - "mnemonic": one memorable hook (acronym, analogy or story) for the hardest idea. Empty string if nothing fits.
 - "recall_prompt": one open question asking the learner to explain the chunk's core idea from memory.
-- "cards": 6-15 atomic flashcards. One fact per card. Prefer "why/how/compare" over trivia. Type "cloze" puts "____" in the front where the hidden answer goes; type "formula" asks for a formula or a quick calculation; type "qa" is a plain question.
-- "mcqs": 4-8 questions in the exact CFA exam style: a stem (a short vignette when the content allows calculations), exactly 3 options (A, B, C) written WITHOUT letter prefixes, "correct" = 0-based index of the right option, and an explanation of why the correct answer is right AND why each distractor is wrong. Distractors must reflect real candidate errors (wrong sign, wrong formula, confusing similar concepts). Vary the position of the correct answer. Include calculation questions whenever the chunk has formulas.
-- Skip copyright notices, tables of contents and practice-problem answer keys as study content, but you may use practice problems as inspiration for mcqs.`;
+- "cards": 6-15 atomic flashcards. One fact per card. Prefer "why/how/compare" over trivia. Type "cloze" puts "____" in the front where the hidden answer goes; type "formula" asks for a formula or a quick calculation; type "qa" is a plain question.`;
 
-const isCfaFormat = (exam) => exam.kind === 'cfa' && exam.format === 'mcq' && +exam.options === 3;
+const CFA_TAIL = '- Skip copyright notices, tables of contents and practice-problem answer keys as study content, but you may use practice problems as inspiration for mcqs.';
+const GENERIC_TAIL = '- Skip copyright notices, tables of contents and answer keys as study content, but you may use practice problems as inspiration for mcqs.';
+
 const styleNote = (exam) => (exam.style?.trim() ? `\n\nExam style, examining board and notes from the learner (follow them):\n${exam.style.trim()}` : '');
 
-// Prompt de sistema montado a partir da prova. Prova CFA no formato padrão usa o texto original, sem alteração.
-function systemFor(exam) {
-  if (isCfaFormat(exam)) return CFA_SYSTEM + styleNote(exam);
+// Regras das questões conforme o formato. No CFA de 3 alternativas, a regra "mcqs" é o texto original.
+function questionRules(exam, cfa) {
   const n = Math.min(5, Math.max(2, +exam.options || 4));
   const letters = ['A', 'B', 'C', 'D', 'E'].slice(0, n).join(', ');
-  const qRule = exam.format === 'tf'
-    ? `- "mcqs": 4-8 items in the "true/false" (certo/errado) style of this exam: "stem" is one assertive statement (optionally preceded by a short context), "answer" = true if the statement is correct and false if it is wrong, and an explanation of why. Wrong statements must reflect real candidate errors (a changed word, number, exception or scope). Mix true and false statements roughly half and half.`
-    : `- "mcqs": 4-8 questions in the style of this exam: a stem (a short scenario when the content allows calculations or application), exactly ${n} options (${letters}) written WITHOUT letter prefixes, "correct" = 0-based index of the right option, and an explanation of why the correct answer is right AND why each distractor is wrong. Distractors must reflect real candidate errors (wrong sign, wrong formula, confusing similar concepts). Vary the position of the correct answer. Include calculation questions whenever the chunk has formulas.`;
-  return `You are a senior instructor and exam-preparation specialist for the exam "${exam.name}", who also applies evidence-based learning science (retrieval practice, spaced repetition, the minimum information principle, elaboration).
+  const options = `exactly ${n} options (${letters}) written WITHOUT letter prefixes, "correct" = 0-based index of the right option, and an explanation of why the correct answer is right AND why each distractor is wrong. Distractors must reflect real candidate errors (wrong sign, wrong formula, confusing similar concepts). Vary the position of the correct answer. Include calculation questions whenever the chunk has formulas.`;
+  const mcq = cfa
+    ? `- "mcqs": 4-8 questions in the exact CFA exam style: a stem (a short vignette when the content allows calculations), ${options}`
+    : `- "mcqs": 4-8 questions in the style of this exam: a stem (a short scenario when the content allows calculations or application), ${options}`;
+  if (exam.format === 'tf') return `- "mcqs": 4-8 items in the "true/false" (certo/errado) style of this exam: "stem" is one assertive statement (optionally preceded by a short context), "answer" = true if the statement is correct and false if it is wrong, and an explanation of why. Wrong statements must reflect real candidate errors (a changed word, number, exception or scope). Mix true and false statements roughly half and half.`;
+  if (exam.format === 'itemset') return `- "item_sets": 1-2 item sets in the ${cfa ? 'exact CFA Level II' : 'case-based (item set) style of this exam'} style: "vignette" is a realistic case text of about 150-400 words built from this chunk's content (figures and small tables written as plain text when useful); "questions" are 3-6 questions answered from that vignette, each with a stem, ${options}`;
+  if (exam.format === 'essay') return `${mcq}
+- "essays": 1-2 constructed-response questions in the ${cfa ? 'CFA Level III' : 'open-answer style of this exam'} style: "prompt" is a short case followed by a direct task ("Determine...", "Justify...", "Calculate...", "Recommend..."); "model_answer" is what a top-scoring answer contains, concise; "rubric" lists 2-5 gradable criteria with their points (total usually 4-12).`;
+  return mcq;
+}
+
+// Prompt de sistema montado a partir da prova. CFA Level I (3 alternativas) gera o mesmo texto de antes.
+function systemFor(exam) {
+  const cfa = exam.kind === 'cfa';
+  const head = cfa ? CFA_HEAD : `You are a senior instructor and exam-preparation specialist for the exam "${exam.name}", who also applies evidence-based learning science (retrieval practice, spaced repetition, the minimum information principle, elaboration).
 
 You turn one chunk of study material for this exam into a compact study unit. Rules:
 - Ground everything in the provided source text. You may add standard knowledge of the subject only to clarify, never to contradict the source.
@@ -99,9 +129,8 @@ You turn one chunk of study material for this exam into a compact study unit. Ru
 - "exam_traps": the specific mistakes and confusions the exam exploits for this content.
 - "mnemonic": one memorable hook (acronym, analogy or story) for the hardest idea. Empty string if nothing fits.
 - "recall_prompt": one open question asking the learner to explain the chunk's core idea from memory.
-- "cards": 6-15 atomic flashcards. One fact per card. Prefer "why/how/compare" over trivia. Type "cloze" puts "____" in the front where the hidden answer goes; type "formula" asks for a formula or a quick calculation; type "qa" is a plain question.
-${qRule}
-- Skip copyright notices, tables of contents and answer keys as study content, but you may use practice problems as inspiration for mcqs.${styleNote(exam)}`;
+- "cards": 6-15 atomic flashcards. One fact per card. Prefer "why/how/compare" over trivia. Type "cloze" puts "____" in the front where the hidden answer goes; type "formula" asks for a formula or a quick calculation; type "qa" is a plain question.`;
+  return `${head}\n${questionRules(exam, cfa)}\n${cfa ? CFA_TAIL : GENERIC_TAIL}${styleNote(exam)}`;
 }
 
 const LANG_NAMES = { en: 'English', pt: 'Brazilian Portuguese', es: 'Spanish' };
@@ -167,13 +196,44 @@ ${langInstruction(exam)}`;
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: schemaFor(exam) } },
   });
   const data = JSON.parse(text);
+  const okMcq = (q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length;
   if (exam.format === 'tf') {
     data.mcqs = (data.mcqs || []).filter((q) => typeof q.answer === 'boolean')
       .map((q) => ({ stem: q.stem, options: ['Certo', 'Errado'], correct: q.answer ? 0 : 1, explanation: q.explanation, difficulty: q.difficulty, tf: true }));
+  } else if (exam.format === 'itemset') {
+    data.mcqs = (data.item_sets || []).flatMap((set, k) => (set.questions || []).filter(okMcq).map((q) => ({ ...q, vignette: set.vignette, setNo: k })));
   } else {
-    data.mcqs = (data.mcqs || []).filter((q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length);
+    data.mcqs = (data.mcqs || []).filter(okMcq);
+  }
+  if (exam.format === 'essay') {
+    data.mcqs.push(...(data.essays || []).filter((e) => e.prompt && e.model_answer).map((e) => ({
+      stem: e.prompt, options: [], correct: -1, explanation: e.model_answer, difficulty: 'hard', essay: true,
+      rubric: (e.rubric || []).map((r) => ({ criterion: String(r.criterion), points: Math.max(0.5, +r.points || 1) })),
+    })));
   }
   return { data, usage };
+}
+
+// Correção de dissertativa: compara com a resposta-modelo e pontua cada critério da rubrica.
+const GRADE_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['criteria', 'feedback'],
+  properties: {
+    criteria: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['criterion', 'awarded', 'comment'], properties: { criterion: { type: 'string' }, awarded: { type: 'number' }, comment: { type: 'string' } } } },
+    feedback: { type: 'string' },
+  },
+};
+
+export async function gradeEssay(q, answer, exam) {
+  const rubric = (q.rubric || []).map((r) => `- ${r.criterion} (max ${r.points} points)`).join('\n');
+  const { text } = await call({
+    max_tokens: 6000,
+    system: `You are a strict but fair grader for the exam "${exam.name}". Grade the candidate's answer against the model answer and the rubric. For each rubric criterion, in the same order, award points from 0 to its maximum (halves allowed) and write one short, specific comment saying what was right, missing or wrong. Do not reward length, restating the question or content unrelated to the task. "feedback": two or three sentences on how to reach full marks. ${langInstruction(exam)}`,
+    messages: [{ role: 'user', content: `<question>\n${q.stem}\n</question>\n<model_answer>\n${q.explanation}\n</model_answer>\n<rubric>\n${rubric}\n</rubric>\n<candidate_answer>\n${answer}\n</candidate_answer>` }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: GRADE_SCHEMA } },
+  });
+  const res = JSON.parse(text);
+  const rows = (q.rubric || []).map((r, i) => ({ criterion: r.criterion, max: r.points, awarded: Math.min(r.points, Math.max(0, +res.criteria?.[i]?.awarded || 0)), comment: res.criteria?.[i]?.comment || '' }));
+  return { rows, score: rows.reduce((a, r) => a + r.awarded, 0), max: rows.reduce((a, r) => a + r.max, 0), feedback: res.feedback || '' };
 }
 
 // "Criar com IA": a partir do edital/ementa colado, sugere nome, matérias, pesos e formato. O usuário revisa antes de salvar.

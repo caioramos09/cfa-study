@@ -26,13 +26,18 @@ const mkGen = (n) => ({
 });
 const tfGen = { ...mkGen(3), mcqs: [true, false, true, false].map((a, i) => ({ stem: `Afirmação ${i}: <b>o PV cai quando a taxa sobe</b>.`, answer: a, explanation: 'Explicação.', difficulty: 'easy' })) };
 const spec = { name: 'TRF Analista', topics: [{ code: 'adm', name: 'Direito Administrativo', weight: 60 }, { code: 'CONST', name: 'Direito Constitucional', weight: 40 }], format: 'tf', options: 2, secs_per_question: 150, lang: 'pt', style: 'Banca Cebraspe' };
+const grade = { criteria: [{ criterion: 'Relação inversa', awarded: 2, comment: 'Correto.' }, { criterion: 'Justificativa', awarded: 1, comment: 'Faltou <i>desconto</i>.' }], feedback: 'Cite o efeito do desconto.' };
 function answerFor(body) {
   const sc = body.output_config?.format?.schema;
   if (!sc) return 'OK';
   if (sc.properties.topics) return JSON.stringify(spec);
-  if (sc.properties.mcqs.items.properties.answer) return JSON.stringify(tfGen);
+  if (sc.properties.criteria) return JSON.stringify(grade);
   const n = +((body.system.match(/exactly (\d) options/) || [])[1] || 3);
-  return JSON.stringify(mkGen(n));
+  const g = mkGen(n);
+  if (sc.properties.item_sets) return JSON.stringify({ ...g, mcqs: undefined, item_sets: [{ vignette: 'Caso A: <b>Ana</b> avalia um título de 110 em 1 ano.', questions: g.mcqs.slice(0, 2) }, { vignette: 'Caso B: Bruno compara taxas.', questions: g.mcqs.slice(2) }] });
+  if (sc.properties.mcqs.items.properties.answer) return JSON.stringify(tfGen);
+  if (sc.properties.essays) return JSON.stringify({ ...g, essays: [{ prompt: 'Justifique por que o PV cai quando a taxa sobe.', model_answer: 'Descontar a uma taxa maior reduz o valor presente.', rubric: [{ criterion: 'Relação inversa', points: 2 }, { criterion: 'Justificativa', points: 2 }] }] });
+  return JSON.stringify(g);
 }
 function sse(text) {
   const ev = (t, d) => `event: ${t}\ndata: ${JSON.stringify(d)}\n\n`;
@@ -119,11 +124,12 @@ function sse(text) {
   await page.waitForTimeout(1000);
   console.log('toast after test:', await page.textContent('#toast'));
 
-  const studyFirst = async (label) => {
+  const studyFirst = async (label, beforeFinish) => {
     await page.click('.item');
     await page.waitForSelector('.steps');
     await page.screenshot({ path: path.join(OUT, `${label}-pretest.png`), fullPage: true });
     const opts = await page.locator('.q').nth(0).locator('.opt').allTextContents();
+    if (label === '3-cfa') check((await page.$$('.q .vignette')).length === 2 && !(await page.$('.vignette .src b')), 'CFA Level II: item set com caso-base (escapado) acima das questões');
     await page.locator('.q').nth(0).locator('.opt').nth(0).click();
     await page.locator('.q').nth(1).locator('.opt').nth(1).click();
     await page.click('[data-act=next]');
@@ -137,6 +143,7 @@ function sse(text) {
     await page.click('[data-act=next]');
     await page.locator('.q').nth(0).locator('.opt').nth(1).click();
     await page.locator('.q').nth(1).locator('.opt').nth(0).click();
+    if (beforeFinish) await beforeFinish();
     await page.screenshot({ path: path.join(OUT, `${label}-quiz.png`), fullPage: true });
     await page.click('[data-act=next]');
     console.log('done:', (await page.textContent('.hero')).replace(/\s+/g, ' ').trim());
@@ -230,7 +237,8 @@ function sse(text) {
   await page.click('[data-t=custom]');
   await page.fill('#ex-name', 'OAB 1ª fase');
   await page.fill('#ex-topics', 'CIV | Direito Civil | 60\nDireito Penal | 40');
-  await page.selectOption('#ex-fmt', '4');
+  await page.selectOption('#ex-fmt', 'mcq');
+  await page.selectOption('#ex-opts', '4');
   await page.fill('#ex-secs', '180');
   await page.selectOption('#ex-lang', 'pt');
   await page.fill('#ex-style', 'Banca FGV <script>x</script>');
@@ -273,6 +281,33 @@ function sse(text) {
   const tfBody = apiBodies.filter((x) => x.body.output_config?.format).pop();
   check(!!tfBody.body.output_config.format.schema.properties.mcqs.items.properties.answer && tfBody.body.system.includes('certo/errado'), 'certo/errado: schema e prompt próprios');
 
+  // ---- 4b. CFA Level III: dissertativa corrigida pela IA ----
+  await page.goto('http://localhost:8765/#/exam/new');
+  await page.waitForSelector('[data-t=III]');
+  await page.click('[data-t=III]');
+  check((await page.inputValue('#ex-fmt')) === 'essay', 'modelo CFA Level III usa dissertativas');
+  await page.click('[data-act=save]');
+  await page.waitForSelector('[data-act=review]');
+  await upload('AA');
+  await studyFirst('11b-essay', async () => {
+    check((await page.$$('textarea[data-essay]')).length === 1, 'dissertativa aparece no quiz');
+    await page.fill('textarea[data-essay]', 'Taxa maior, desconto maior, PV menor.');
+    await page.click('[data-act=showmodel]'); // redesenha a tela: não pode apagar o rascunho
+    check((await page.textContent('main')).includes('Resposta-modelo'), 'resposta-modelo e rubrica sem IA');
+    check((await page.inputValue('textarea[data-essay]')) === 'Taxa maior, desconto maior, PV menor.', 'rascunho da dissertativa preservado');
+    await page.click('[data-act=gradeessay]');
+    await page.waitForSelector('.essay-res');
+    const t = await page.textContent('.essay-res');
+    check(t.includes('Nota: 3/4') && !(await page.$('.essay-res i')), 'correção pela IA com nota por critério (texto escapado)');
+  });
+  const gb = apiBodies.filter((x) => x.body.output_config?.format?.schema?.properties?.criteria).pop();
+  check(!!gb && gb.body.messages[0].content.includes('<model_answer>') && gb.body.messages[0].content.includes('Relação inversa (max 2 points)') && gb.body.system.includes('grader'), 'correção envia resposta-modelo e rubrica');
+  const eb = apiBodies.filter((x) => x.body.output_config?.format?.schema?.properties?.essays).pop();
+  check(!!eb && eb.body.system.includes('CFA Level III'), 'CFA III: prompt pede dissertativas');
+  await page.click('#nav a[data-tab=mock]');
+  await page.waitForSelector('#mk-n');
+  check((await page.textContent('main')).includes('4 questões disponíveis'), 'dissertativas ficam fora do simulado (4 objetivas do bloco estudado)');
+
   // ---- 5. Troca de prova ativa e escopo da revisão ----
   await dueAllNow();
   await page.goto('http://localhost:8765/#/');
@@ -299,7 +334,7 @@ function sse(text) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'backup-v2.json'); await dl.saveAs(bk);
   const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
-  check(bj.version === 2 && bj.exams.length === 3 && !bj.settings.apiKey, 'backup v2 inclui as provas e não inclui a chave');
+  check(bj.version === 2 && bj.exams.length === 4 && !bj.settings.apiKey, 'backup v2 inclui as provas e não inclui a chave');
   const v1 = path.join(OUT, 'backup-v1.json');
   fs.writeFileSync(v1, JSON.stringify({ app: 'cfa-study', version: 1, settings: { lang: 'pt', level: 'I', examDate: '', newBlocksPerDay: 2, model: 'claude-opus-5-5', theme: 'auto' },
     docs: [{ id: 'dv1', name: 'Doc v1', topic: 'FSA', kind: 'pdf', pages: 2, addedAt: 1 }], blocks: [{ id: 'bv1', docId: 'dv1', docName: 'Doc v1', topic: 'FSA', kind: 'pdf', order: 0, createdAt: 1, title: 'Bloco v1', text: 't', words: 100, pageFrom: 1, pageTo: 2, status: 'raw' }],
@@ -312,7 +347,7 @@ function sse(text) {
   await page.waitForSelector('[data-act=export]');
   await page.setInputFiles('input[data-change=import]', bk);
   await page.waitForSelector('[data-act=review]');
-  check((await idb(async (all) => all('exams'))).length === 3 && (await page.$$eval('.exam-pick option', (o) => o.length)) === 4, 'importa backup v2: 3 provas de volta');
+  check((await idb(async (all) => all('exams'))).length === 4 && (await page.$$eval('.exam-pick option', (o) => o.length)) === 5, 'importa backup v2: 4 provas de volta');
 
   // ---- 7. Instalação nova: escolher a prova ----
   const p2 = await ctx.browser().newContext({ ...devices['iPhone 13'] }).then((c) => c.newPage());

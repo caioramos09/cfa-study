@@ -95,7 +95,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Editar e excluir cards (inclusive os da IA) e excluir questões ruins, na tela do bloco
 - 🟢 Fórmulas com renderização matemática (KaTeX local, offline; a IA manda LaTeX e o texto puro fica de reserva)
 - ⚪ Lembrete diário (notificação no iOS, PWA instalado)
-- ⚪ Modo Level II (item sets / vinhetas) e Level III (respostas dissertativas)
+- 🟢 Formatos extras por prova: item set (caso-base + 3 a 6 questões, padrão do CFA Level II) e dissertativa corrigida pela IA com resposta-modelo e rubrica (padrão do CFA Level III)
 
 ### Fase 4: Opcional / futuro ⚪
 - ⚪ Sincronização entre aparelhos (exige backend, que tem custo e complexidade)
@@ -123,6 +123,9 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 |---|---|
 | Edição de cards | Dentro do bloco, seção "Cards" (antes "Meus cards"). Editar mantém o histórico FSRS do card; excluir questão vale também para o fluxo em andamento |
 | Fórmulas | KaTeX 0.16 copiado para `vendor/katex` (só fontes woff2, que o Safari usa). Blocos antigos, sem LaTeX, continuam em texto |
+| Item set | Pré-teste com 2 questões soltas (mostrando o caso); no quiz, as do mesmo caso ficam juntas. No simulado cada questão mostra seu caso |
+| Dissertativa | Formato "múltipla escolha + dissertativas": o bloco gera as objetivas de sempre e 1 ou 2 dissertativas. Elas ficam fora do simulado e do caderno de erros; nota ≥ 70% conta como acerto. Dá para ver a resposta-modelo sem gastar IA |
+| Provas CFA II/III já criadas | Continuam como estavam (múltipla escolha). Os modelos novos já vêm com item set / dissertativa; para mudar uma prova existente, edite o formato |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -154,3 +157,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Fase 2 concluída: blocos novos priorizados também pela fraqueza na matéria, com o motivo na tela Hoje. |
 | 06/12/2026 | Editar e excluir cards e excluir questões, na tela do bloco. |
 | 06/12/2026 | Fórmulas renderizadas com KaTeX (offline), com texto puro de reserva. |
+| 06/12/2026 | Novos formatos de questão por prova: item set (CFA II) e dissertativa corrigida pela IA (CFA III). |

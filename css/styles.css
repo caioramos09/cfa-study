@@ -126,3 +126,4 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 .exam-pick { margin: 0; font-weight: 600; }
 .why { color: var(--accent); }
 .tex { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.vignette { margin: 4px 0 10px; } .vignette summary { font-weight: 600; cursor: pointer; color: var(--accent); }

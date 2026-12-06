@@ -38,14 +38,22 @@ export const TOPICS = {
 
 export const LANGS = [['en', 'Inglês'], ['pt', 'Português'], ['es', 'Espanhol']];
 
-// Prova: { id, name, kind ('cfa' | 'custom'), level, topics: [{code, name, weight}], format ('mcq' | 'tf'),
+export const FORMATS = [
+  ['mcq', 'Múltipla escolha'],
+  ['tf', 'Certo / errado'],
+  ['itemset', 'Item set: caso-base + 3 a 6 questões'],
+  ['essay', 'Múltipla escolha + dissertativas'],
+];
+const CFA_FORMAT = { I: 'mcq', II: 'itemset', III: 'essay' };
+
+// Prova: { id, name, kind ('cfa' | 'custom'), level, topics: [{code, name, weight}], format ('mcq' | 'tf' | 'itemset' | 'essay'),
 //          options (2-5), secsPerQ, lang, examDate, newBlocksPerDay, style }
 export function cfaExam(level, base = {}) {
   const lv = TOPICS[level] ? level : 'I';
   return {
     name: `CFA Level ${lv}`, kind: 'cfa', level: lv,
     topics: TOPICS[lv].map(([code, name, weight]) => ({ code, name, weight })),
-    format: 'mcq', options: 3, secsPerQ: 90, lang: 'en', examDate: '', newBlocksPerDay: 2, style: '',
+    format: CFA_FORMAT[lv], options: 3, secsPerQ: 90, lang: 'en', examDate: '', newBlocksPerDay: 2, style: '',
     ...base,
   };
 }
