@@ -62,7 +62,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Estrutura do projeto, ícones e manifest
 - 🟢 Repositório privado no GitHub: `caioramos09/cfa-study`
 
-### Fase 1: MVP utilizável 🟡 ← *publicação em andamento*
+### Fase 1: MVP utilizável 🟢
 - 🟢 Upload de PDF, PPTX ou TXT, com escolha da matéria do CFA
 - 🟢 Divisão automática em blocos (respeitando quebras de seção, removendo cabeçalhos e rodapés repetidos)
 - 🟢 Geração por IA: micro-aula, conceitos-chave, fórmulas, pegadinhas, flashcards, questões A/B/C
@@ -72,7 +72,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 - 🟢 Configurações: chave da API, modelo, idioma, data da prova
 - 🟢 Backup: exportar e importar
 - 🟢 PWA: offline e instalável
-- 🟡 Publicar no GitHub Pages: repositório já público, falta ativar o Pages e testar no iPhone
+- 🟢 Publicado: https://caioramos09.github.io/cfa-study/ (abre no iPhone, publicação automática a cada push na main)
 
 ### Fase 1.5: Qualquer prova, não só o CFA ⚪ ← *próximo passo*
 - ⚪ Cadastro de "Provas/Trilhas": nome, matérias com pesos, formato das questões (nº de alternativas, tempo por questão, tipo de resposta), idioma
@@ -121,3 +121,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Projeto iniciado. Stack e método definidos. Bibliotecas baixadas. |
 | 06/12/2026 | MVP construído e testado. Fase 2 adiantada (simulado, caderno de erros, progresso, plano). |
 | 06/12/2026 | Escopo ampliado: o sistema serve para qualquer prova, com o CFA como primeiro caso. Nova Fase 1.5. |
+| 06/12/2026 | App no ar no GitHub Pages e aberto no iPhone. |
