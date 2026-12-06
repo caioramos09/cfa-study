@@ -92,6 +92,7 @@ Funciona como app no iPhone: no Safari, Compartilhar → Adicionar à Tela de In
 
 ### Fase 3: Refinos 🟢
 - 🟢 Criar cards manualmente (também funciona sem IA)
+- 🟢 Colar texto na Biblioteca (sem arquivo), com um texto de exemplo do CFA Level II (Free Cash Flow Valuation) para testar sem material
 - 🟢 Editar e excluir cards (inclusive os da IA) e excluir questões ruins, na tela do bloco
 - 🟢 Fórmulas com renderização matemática (KaTeX local, offline; a IA manda LaTeX e o texto puro fica de reserva)
 - 🟢 Lembrete diário via Calendário: botão em Ajustes gera um .ics com evento diário recorrente e alerta no horário escolhido (notificação push de verdade fica na Fase 4, porque exige servidor)
@@ -132,6 +133,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Dissertativa | Formato "múltipla escolha + dissertativas": o bloco gera as objetivas de sempre e 1 ou 2 dissertativas. Elas ficam fora do simulado e do caderno de erros; nota ≥ 70% conta como acerto. Dá para ver a resposta-modelo sem gastar IA |
 | Provas CFA II/III já criadas | Continuam como estavam (múltipla escolha). Os modelos novos já vêm com item set / dissertativa; para mudar uma prova existente, edite o formato |
 | Lembrete | O iOS só entrega notificação de PWA por Web Push, que exige servidor. Pela diretriz (sem backend), o lembrete é um evento recorrente no Calendário (.ics, horário local, alerta na hora) |
+| Texto de exemplo | Escrito para o app (não é cópia do currículo oficial), em `exemplos/`. O botão só aparece em provas CFA |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -178,3 +180,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Novos formatos de questão por prova: item set (CFA II) e dissertativa corrigida pela IA (CFA III). |
 | 06/12/2026 | Lembrete diário via Calendário (.ics). Fase 3 concluída. |
 | 06/12/2026 | Fase 4 avaliada e documentada (não executada: exige backend/custo). Roadmap com o que testar no iPhone. |
+| 06/12/2026 | Biblioteca: colar texto + texto de exemplo do CFA Level II para testar sem material. |

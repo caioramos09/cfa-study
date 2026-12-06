@@ -160,7 +160,7 @@ function sse(text) {
 
   await upload('QM');
   console.log('blocks:', await page.$$eval('.item b', (els) => els.map((e) => e.textContent)));
-  check((await page.$$('details')).length === 2, 'Biblioteca CFA: material antigo + novo');
+  check((await page.$$('details > summary > b')).length === 2, 'Biblioteca CFA: material antigo + novo');
   await page.screenshot({ path: path.join(OUT, '2-library.png'), fullPage: true });
   const cfaOpts = await studyFirst('3-cfa');
   check(cfaOpts.length === 3 && cfaOpts[2].startsWith('C'), 'CFA: 3 alternativas A/B/C');
@@ -250,7 +250,7 @@ function sse(text) {
   check(oab.topics.length === 2 && oab.topics[1].code === 'DP' && oab.topics[1].weight === 40 && oab.options === 4 && oab.secsPerQ === 180, 'matérias e formato salvos (código gerado: DP)');
   await page.click('#nav a[data-tab=library]');
   await page.waitForSelector('#up-topic');
-  check((await page.$$('details')).length === 0, 'Biblioteca filtra pela prova ativa (vazia)');
+  check((await page.$$('details > summary > b')).length === 0, 'Biblioteca filtra pela prova ativa (vazia)');
   await upload('CIV');
   const oabOpts = await studyFirst('10-oab');
   check(oabOpts.length === 4 && oabOpts[3].startsWith('D'), 'OAB: 4 alternativas A-D');
@@ -323,7 +323,7 @@ function sse(text) {
   await page.screenshot({ path: path.join(OUT, '12-today-multi.png'), fullPage: true });
   await page.click('#nav a[data-tab=library]');
   await page.waitForSelector('#up-topic');
-  check((await page.$$('details')).length === 2 && !(await page.textContent('main')).includes('Direito'), 'troca de prova: Biblioteca mostra só o CFA');
+  check((await page.$$('details > summary > b')).length === 2 && !(await page.textContent('main')).includes('Direito'), 'troca de prova: Biblioteca mostra só o CFA');
   await page.click('#nav a[data-tab=progress]');
   await page.waitForSelector('.stats');
   check((await page.textContent('main')).includes('Quantitative Methods') && !(await page.textContent('main')).includes('Direito'), 'Progresso filtra pela prova ativa');
@@ -374,6 +374,16 @@ function sse(text) {
   await p2.waitForSelector('.exam-pick');
   check((await p2.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'CFA Level I', 'modelo CFA Level I criado');
   check((await p2.title()) === 'Estudos', 'título do app: Estudos');
+  await p2.click('#nav a[data-tab=library]');
+  await p2.waitForSelector('#up-topic');
+  await p2.click('text=Ou colar um texto');
+  await p2.click('[data-act=sample]');
+  await p2.waitForFunction(() => document.getElementById('paste-text').value.length > 1000);
+  check((await p2.inputValue('#up-topic')) === 'EQ', 'exemplo seleciona a matéria Equity');
+  await p2.click('[data-act=paste]');
+  await p2.waitForSelector('details summary b');
+  const pasted = await p2.$$eval('.item b', (e) => e.map((x) => x.textContent));
+  check((await p2.textContent('details summary b')) === 'Exemplo: Free Cash Flow Valuation' && pasted.length >= 1, `colar texto (exemplo) cria blocos: ${pasted.length}`);
 
   const sw = await page.evaluate(async () => {
     const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);

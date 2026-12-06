@@ -1,0 +1,118 @@
+Free Cash Flow Valuation (study text written for testing the app; CFA Level II, Equity Valuation)
+
+Learning outcomes
+The candidate should be able to: compare the free cash flow to the firm (FCFF) and free cash flow to equity (FCFE) approaches to valuation; calculate FCFF and FCFE from net income, cash flow from operations, EBIT and EBITDA; explain how changes in leverage, dividends and share repurchases affect FCFF and FCFE; calculate the value of a company and of its equity using single-stage and two-stage free cash flow models; and identify common mistakes in forecasting free cash flows.
+
+1. Why free cash flow instead of dividends
+
+Dividend discount models work well when a company pays dividends that are related to its profitability and when the analyst takes the perspective of a minority shareholder. Many companies, however, pay no dividends, pay dividends far below their capacity, or return cash mainly through share repurchases. In these cases free cash flow is a better measure of what the business can distribute.
+
+Free cash flow to the firm (FCFF) is the cash flow available to all of the company's capital providers, debt holders and shareholders, after the company has paid its operating expenses and taxes and made the necessary investments in working capital and fixed capital. Free cash flow to equity (FCFE) is the cash flow available to common shareholders after the company has also paid interest and principal to debt holders and received any new borrowing.
+
+FCFF is discounted at the weighted average cost of capital (WACC) and produces the value of the firm, that is, the value of debt plus equity. FCFE is discounted at the required return on equity and produces the value of equity directly. Using FCFF and then subtracting the market value of debt is generally preferred when the company has negative FCFE, or when leverage is expected to change significantly, because FCFF is less affected by the financing structure. Using FCFE is simpler when the capital structure is stable.
+
+A control perspective also matters: free cash flow models value what a controlling shareholder could distribute. For a minority investor in a company with a stable dividend policy that tracks profitability, dividend models and FCFE models should give similar answers.
+
+2. Computing FCFF
+
+The most common starting point is net income:
+
+FCFF = NI + NCC + Int(1 - t) - FCInv - WCInv
+
+where NI is net income available to common shareholders, NCC is net non-cash charges (mainly depreciation and amortization, but also impairments and other non-cash items, net of non-cash gains), Int(1 - t) is after-tax interest expense, FCInv is investment in fixed capital (capital expenditures minus proceeds from asset sales), and WCInv is investment in working capital (excluding cash and short-term debt).
+
+After-tax interest is added back because interest is a payment to one of the capital providers, the debt holders. It is added back after tax because the tax savings from interest belong to the company and are already reflected in net income. A frequent exam trap is to add back the full pre-tax interest.
+
+Starting from cash flow from operations (CFO), the formula is:
+
+FCFF = CFO + Int(1 - t) - FCInv
+
+Under US GAAP, interest paid is classified as an operating cash flow, so after-tax interest must be added back to CFO. Under IFRS, companies may classify interest paid as operating or financing; if it is already in financing, it should not be added back. Similarly, dividends paid may be classified as operating under IFRS; they must be added back to CFO in that case, because dividends are not an operating cost.
+
+Starting from EBIT:
+
+FCFF = EBIT(1 - t) + Dep - FCInv - WCInv
+
+Starting from EBITDA:
+
+FCFF = EBITDA(1 - t) + Dep(t) - FCInv - WCInv
+
+In the EBITDA version, only the depreciation tax shield, Dep times t, is added, because EBITDA is before depreciation and the full depreciation charge was never deducted.
+
+3. Computing FCFE
+
+FCFE can be derived from FCFF:
+
+FCFE = FCFF - Int(1 - t) + Net borrowing
+
+or directly from net income:
+
+FCFE = NI + NCC - FCInv - WCInv + Net borrowing
+
+Net borrowing is new debt issued minus debt repaid. When a company borrows to fund part of its investment, FCFE increases in that year. If the company targets a constant debt ratio, DR, so that a fixed share of net new investment is financed with debt, FCFE can be forecast as:
+
+FCFE = NI - (1 - DR)(FCInv - Dep) - (1 - DR)(WCInv)
+
+This form is useful in forecasts because it avoids having to project the debt schedule line by line.
+
+4. What does not change free cash flow
+
+Dividends, share repurchases and share issuance are uses or sources of cash for shareholders; they do not change FCFF or FCFE. They are decisions about how to distribute FCFE, not about how much FCFE the business generates.
+
+Changes in leverage affect FCFE but have little direct effect on FCFF. If a company replaces equity with debt, FCFE in the year of borrowing rises by the amount borrowed, and FCFE in later years falls by the after-tax interest and the principal repayments. FCFF changes only through the interest tax shield, which in the standard approach is captured in a lower WACC rather than in the cash flow.
+
+Net income is a poor proxy for free cash flow. It includes non-cash items, ignores investment in fixed and working capital, and is affected by accounting choices. EBITDA is also a poor proxy: it ignores taxes and investment entirely.
+
+5. Single-stage valuation
+
+If FCFF is expected to grow at a constant rate g forever, and g is lower than WACC:
+
+Firm value = FCFF1 / (WACC - g) = FCFF0(1 + g) / (WACC - g)
+
+Equity value = Firm value - Market value of debt
+
+If FCFE grows at a constant rate g, lower than the required return on equity r:
+
+Equity value = FCFE1 / (r - g)
+
+Worked example. A company has EBIT of 500 million, a tax rate of 25%, depreciation of 120 million, capital expenditures of 180 million and an increase in working capital of 40 million. Its WACC is 9% and FCFF is expected to grow at 3% per year forever. The market value of its debt is 1,200 million and it has 100 million shares outstanding.
+
+FCFF0 = 500(1 - 0.25) + 120 - 180 - 40 = 375 + 120 - 180 - 40 = 275 million.
+FCFF1 = 275 x 1.03 = 283.25 million.
+Firm value = 283.25 / (0.09 - 0.03) = 4,720.8 million.
+Equity value = 4,720.8 - 1,200 = 3,520.8 million, or about 35.21 per share.
+
+Two common errors in this calculation are discounting FCFF0 instead of FCFF1, and subtracting the book value of debt when a market value is available.
+
+6. Two-stage valuation
+
+Many companies grow quickly for several years and then settle into a stable growth rate. In a two-stage model, the analyst forecasts free cash flow year by year during the high-growth period, estimates a terminal value at the end of that period with the constant-growth formula, and discounts everything to today.
+
+Value = sum of FCFFt / (1 + WACC)^t for t = 1 to n, plus TVn / (1 + WACC)^n
+
+where TVn = FCFFn+1 / (WACC_stable - g_stable).
+
+The terminal value usually represents most of the total value, so it is very sensitive to the stable growth rate and to the discount rate. The discount rate used in the terminal value should reflect the risk and capital structure of the mature company, which is often lower than in the high-growth stage. The growth rate used in perpetuity should not exceed the long-term nominal growth rate of the economy.
+
+Worked example. FCFE is expected to be 2.00 per share next year and to grow 12% in year 2 and 12% in year 3. From year 4 onward, FCFE grows at 4% per year. The required return on equity is 10%.
+
+FCFE1 = 2.00; FCFE2 = 2.24; FCFE3 = 2.5088; FCFE4 = 2.5088 x 1.04 = 2.6092.
+TV3 = 2.6092 / (0.10 - 0.04) = 43.49.
+Present value = 2.00/1.10 + 2.24/1.10^2 + (2.5088 + 43.49)/1.10^3 = 1.818 + 1.851 + 34.559 = 38.23 per share.
+
+7. Sensitivity and quality checks
+
+Because free cash flow values are highly sensitive to inputs, analysts should test how the value changes with the stable growth rate, the discount rate and the margin assumptions. Useful checks include: comparing the implied terminal multiple (for example, terminal value divided by final-year earnings) with multiples of mature peers; checking that capital expenditures remain above depreciation for a growing company, since growth requires net investment; and checking that the return on new invested capital implied by the forecast is reasonable relative to the cost of capital.
+
+When forecasting, analysts often model free cash flow as a function of sales: capital expenditures net of depreciation and investment in working capital are each expressed as a percentage of the increase in sales. This keeps investment consistent with growth: a forecast with rapid sales growth but no net investment is internally inconsistent.
+
+8. Summary of exam traps
+
+Adding back pre-tax rather than after-tax interest when computing FCFF from net income or CFO.
+Adding back interest to CFO under IFRS when the company already classified interest paid as a financing cash flow.
+Treating dividends or share repurchases as reductions of FCFE.
+Discounting FCFF at the cost of equity, or FCFE at the WACC.
+Using the current year's cash flow instead of next year's in the constant-growth formula.
+Forgetting to subtract the market value of debt (and of preferred stock, if any) to move from firm value to equity value.
+Adding the full depreciation, instead of only the depreciation tax shield, in the EBITDA formula.
+Using a perpetual growth rate higher than the long-term growth of the economy.

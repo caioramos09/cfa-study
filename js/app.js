@@ -301,6 +301,12 @@ async function viewLibrary() {
         <input type="file" id="up-file" accept=".pdf,.pptx,.txt,.md,application/pdf" multiple data-change="upload" hidden>
       </label>
       <p class="muted small">O arquivo é lido no próprio aparelho. Só o texto de cada bloco vai para a IA na hora de gerar.</p>
+      <details><summary class="small">Ou colar um texto</summary>
+        <input id="paste-name" placeholder="Título do material">
+        <textarea id="paste-text" rows="8" placeholder="Cole aqui o texto (apostila, resumo, anotações…)"></textarea>
+        <div class="row gap"><button class="btn" data-act="paste">Criar blocos</button>
+        ${exam.kind === 'cfa' ? '<button class="btn small" data-act="sample">Usar texto de exemplo (CFA Level II)</button>' : ''}</div>
+      </details>
       <div id="up-status"></div>
     </section>
     ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p><button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
@@ -321,6 +327,24 @@ async function viewLibrary() {
     }).join('')}
   `, {
     upload: (el) => handleUpload([...el.files], document.getElementById('up-topic').value),
+    paste: () => {
+      const text = document.getElementById('paste-text').value.trim();
+      const name = document.getElementById('paste-name').value.trim() || `Texto colado ${new Date().toLocaleDateString('pt-BR')}`;
+      if (text.split(/\s+/).length < 50) return toast('Cole um texto um pouco maior (pelo menos ~50 palavras).');
+      handleUpload([new File([text], name.replace(/[\\/]/g, '-') + '.txt', { type: 'text/plain' })], document.getElementById('up-topic').value);
+    },
+    sample: async () => {
+      // Texto de exemplo para testar sem material próprio (exemplos/, escrito para o app).
+      try {
+        const r = await fetch('./exemplos/cfa-l2-free-cash-flow.txt');
+        if (!r.ok) throw new Error(r.status);
+        document.getElementById('paste-text').value = await r.text();
+        document.getElementById('paste-name').value = 'Exemplo: Free Cash Flow Valuation';
+        const eq = exam.topics.find((t) => t.code === 'EQ');
+        if (eq) document.getElementById('up-topic').value = 'EQ';
+        toast('Texto de exemplo carregado. Toque em "Criar blocos".');
+      } catch { toast('Não consegui carregar o exemplo (precisa de internet na primeira vez).'); }
+    },
     open: (el) => go('#/block/' + el.dataset.id),
     genall: async () => { await queue.add(blocks.filter((b) => b.status === 'raw' || b.status === 'error').map((b) => b.id)); viewLibrary(); },
     gendoc: async (el) => { await queue.add((byDoc[el.dataset.id] || []).filter((b) => b.status === 'raw' || b.status === 'error').map((b) => b.id)); viewLibrary(); },
