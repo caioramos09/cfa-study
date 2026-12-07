@@ -1,0 +1,234 @@
+<title>Estudos do zero</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday (estudo), com rigor de produto
+   IDEA marca-texto sobre caderno: o que importa fica grifado
+   PICTURE quatro telas do app, lado a lado, como produto pronto
+   COLOUR fundo branco, tinta quase preta, verde-lousa dominante, marca-texto lima, coral para erro
+   TYPE Schibsted Grotesk 800 + Schibsted Grotesk
+   LAYOUT título no alto; faixa verde com as telas em linha (carrossel no celular); seções em colunas */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1210);--ink:light-dark(#121614,#eef2ef);--mut:light-dark(#5b645f,#a3ada7);--line:light-dark(#e3e8e5,#26302b);--card:light-dark(#f6f8f7,#151c19);--deep:#0f3d2e;--hi:#e4ff4f;--coral:#ff6b4a;--ok:#2fbf71}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(34px,5vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;max-width:16em}
+h2{font-weight:800;font-size:clamp(24px,3vw,32px);line-height:1.1;letter-spacing:-.02em;margin:0 0 18px}
+h3{font-size:17px;margin:0 0 4px}
+p{margin:0 0 10px}
+.lead{font-size:18px;color:var(--mut);max-width:44em}
+mark{background:linear-gradient(transparent 55%,var(--hi) 55%);color:inherit;padding:0 2px}
+.top{display:flex;gap:24px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:14px;white-space:nowrap}
+.hero{background:var(--deep);color:#eef6f1}
+.rail{display:flex;gap:28px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 18px}
+.screen{scroll-snap-align:center;flex:0 0 auto;display:flex;flex-direction:column;gap:10px;align-items:center}
+.cap{font-size:14px;color:#cfe3d7;max-width:250px;text-align:center}
+.cap b{color:#fff;display:block;font-size:15px}
+.phone{width:250px;height:520px;border-radius:34px;background:#0a0d0c;padding:9px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.ph{height:100%;border-radius:26px;background:#fff;color:#121614;overflow:hidden;display:flex;flex-direction:column;font-size:12px}
+.sb{display:flex;justify-content:space-between;padding:8px 16px 4px;font-size:11px;font-weight:600}
+.pc{padding:6px 14px;flex:1;display:flex;flex-direction:column;gap:8px}
+.pt{font-weight:800;font-size:20px;letter-spacing:-.02em}
+.pm{color:#5b645f;font-size:11px}
+.box{background:#f2f5f3;border-radius:14px;padding:10px}
+.ring{display:flex;gap:10px;align-items:center}
+.btn{background:var(--deep);color:#fff;border-radius:12px;text-align:center;padding:10px;font-weight:700}
+.btn.hi{background:var(--hi);color:#121614}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.bar{height:6px;border-radius:9px;background:#e3e8e5;overflow:hidden}.bar i{display:block;height:100%;background:var(--deep)}
+.tab{display:flex;justify-content:space-around;border-top:1px solid #e3e8e5;padding:8px 0 12px;font-size:10px;color:#5b645f}.tab b{color:var(--deep)}
+.opt{border:1.5px solid #e3e8e5;border-radius:10px;padding:7px 9px}
+.opt.sel{border-color:var(--deep);background:#eaf4ee}
+.conf{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.conf span{border:1px solid #e3e8e5;border-radius:8px;text-align:center;padding:5px 2px;font-size:10px}.conf .on{background:var(--hi);border-color:#b8d12c;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}.grid i{aspect-ratio:1;border-radius:3px}
+.src{font-size:10px;background:#fff8c2;border-radius:6px;padding:3px 6px;align-self:flex-start}
+.nav{display:flex;gap:8px;justify-content:center}
+.nav button{font:inherit;font-size:14px;background:transparent;color:#eef6f1;border:1px solid #4d7a66;border-radius:99px;padding:6px 14px;min-height:40px;cursor:pointer}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 28px}
+.pr{border-top:2px solid var(--ink);padding-top:12px}
+.pr p{color:var(--mut);font-size:15px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mut)}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:stretch}
+.node{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.node b{display:block;margin-bottom:4px}.node small{color:var(--mut);font-size:13px;line-height:1.4;display:block}
+.node.k{background:var(--deep);color:#eef6f1;border-color:var(--deep)}.node.k small{color:#cfe3d7}
+.ph-row{display:grid;grid-template-columns:200px minmax(0,1fr);gap:18px;padding:16px 0;border-top:1px solid var(--line)}
+.wk{display:flex;align-items:center;gap:8px;margin:6px 0 10px}.wk i{height:12px;border-radius:9px;background:var(--deep);display:block}.wk span{font-size:13px;color:var(--mut);white-space:nowrap}
+.ph-row ul{margin:0;padding-left:18px;color:var(--mut);font-size:15px}.ph-row li{margin:3px 0}
+.ph-row h3{font-size:18px}
+.goal{font-size:14px;margin-top:8px}.goal b{background:var(--hi);color:#121614;padding:1px 6px;border-radius:4px}
+.ask{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ask div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:15px}
+.note{font-size:13px;color:var(--mut)}
+@media(max-width:900px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}.flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.cols,.ask{grid-template-columns:1fr}.ph-row{grid-template-columns:1fr;gap:4px}.flow{grid-template-columns:1fr}table{font-size:14px}th,td{padding:8px 6px}}
+</style>
+
+<section class="band"><div class="wrap top">
+  <div>
+    <h1>Se eu criasse um app de estudos do zero</h1>
+    <p class="lead">Uma ideia guia tudo: o app decide o que você estuda hoje, e cada minuto vira <mark>lembrança de longo prazo</mark>. Abaixo, o layout das telas principais, os princípios, a arquitetura e o roadmap. Nada foi implementado.</p>
+  </div>
+  <div class="chips"><span class="chip">Sessão diária, não biblioteca</span><span class="chip">Tudo em repetição espaçada</span><span class="chip">IA no servidor</span></div>
+</div></section>
+
+<section class="band hero"><div class="wrap">
+  <div class="rail" id="rail">
+    <div class="screen"><div class="phone"><div class="ph">
+      <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
+      <div class="pc">
+        <div class="pm">Seg, 7 dez · CFA Level II · prova em 164 dias</div>
+        <div class="pt">Bom dia</div>
+        <div class="box ring">
+          <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="#e3e8e5" stroke-width="8"/><circle cx="32" cy="32" r="26" fill="none" stroke="#0f3d2e" stroke-width="8" stroke-linecap="round" stroke-dasharray="101 163" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="800" fill="#121614">62%</text></svg>
+          <div><b>Prontidão</b><div class="pm">chance estimada de aprovação hoje, calibrada pelos simulados</div></div>
+        </div>
+        <div class="box">
+          <div class="row"><b>Sessão de hoje</b><span class="pm">~25 min</span></div>
+          <div class="pm" style="margin:4px 0 8px">14 revisões · 1 objetivo novo · 6 questões mistas</div>
+          <div class="btn hi">Começar</div>
+        </div>
+        <div class="box">
+          <b>Onde você mais perde pontos</b>
+          <div class="row" style="margin-top:6px"><span>Derivatives</span><span class="pm">41%</span></div><div class="bar"><i style="width:41%;background:#ff6b4a"></i></div>
+          <div class="row" style="margin-top:6px"><span>Fixed Income</span><span class="pm">55%</span></div><div class="bar"><i style="width:55%"></i></div>
+        </div>
+      </div>
+      <div class="tab"><b>Hoje</b><span>Mapa</span><span>Fontes</span><span>Simulado</span></div>
+    </div></div><p class="cap"><b>Hoje</b>Um botão. O app monta a sessão: revisões no ponto ideal, um objetivo novo e questões misturadas.</p></div>
+
+    <div class="screen"><div class="phone"><div class="ph">
+      <div class="sb"><span>9:43</span><span>●●● 5G</span></div>
+      <div class="pc">
+        <div class="row"><span class="pm">Questão 4 de 21</span><span class="pm">Fixed Income</span></div>
+        <div class="bar"><i style="width:19%"></i></div>
+        <p style="font-weight:600;font-size:13px;margin:4px 0 0">A bond has modified duration of 6.2. If yields rise by 50 bp, the price change is closest to:</p>
+        <div class="pm">Antes de responder: quão seguro você está?</div>
+        <div class="conf"><span>Chute</span><span class="on">Acho que sei</span><span>Certeza</span></div>
+        <div class="opt">A &nbsp;−3.1%</div>
+        <div class="opt sel">B &nbsp;−6.2%</div>
+        <div class="opt">C &nbsp;+3.1%</div>
+        <span class="src">fonte: Reading 31, p. 214</span>
+        <div class="btn" style="margin-top:auto">Confirmar</div>
+      </div>
+      <div class="tab"><b>Sessão</b><span>21 itens</span><span>pausar</span></div>
+    </div></div><p class="cap"><b>Sessão</b>Confiança antes da resposta, fonte de cada questão e variações para não decorar o gabarito.</p></div>
+
+    <div class="screen"><div class="phone"><div class="ph">
+      <div class="sb"><span>9:58</span><span>●●● 5G</span></div>
+      <div class="pc">
+        <div class="pt">Mapa de domínio</div>
+        <div class="pm">Cada quadrado é um objetivo de aprendizagem. Verde: domina. Coral: esquecendo.</div>
+        <div class="box"><div class="row"><b>Fixed Income</b><span class="pm">peso 12,5%</span></div><div class="grid" id="g1" style="margin-top:6px"></div></div>
+        <div class="box"><div class="row"><b>Derivatives</b><span class="pm">peso 7,5%</span></div><div class="grid" id="g2" style="margin-top:6px"></div></div>
+        <div class="box"><div class="row"><b>Ethics</b><span class="pm">peso 12,5%</span></div><div class="grid" id="g3" style="margin-top:6px"></div></div>
+        <div class="pm">Toque num quadrado: revisar só aquele objetivo.</div>
+      </div>
+      <div class="tab"><span>Hoje</span><b>Mapa</b><span>Fontes</span><span>Simulado</span></div>
+    </div></div><p class="cap"><b>Mapa</b>Progresso por objetivo de aprendizagem, não por páginas lidas. Mostra o que está sumindo da memória.</p></div>
+
+    <div class="screen"><div class="phone"><div class="ph">
+      <div class="sb"><span>10:02</span><span>●●● 5G</span></div>
+      <div class="pc">
+        <div class="pt">Fontes</div>
+        <div class="box"><b>Adicionar</b><div class="row" style="margin-top:8px;gap:6px"><span class="opt" style="flex:1;text-align:center">📄 PDF</span><span class="opt" style="flex:1;text-align:center">📋 Texto</span><span class="opt" style="flex:1;text-align:center">✦ IA</span></div></div>
+        <div class="box"><div class="row"><b>Fixed Income — Readings 30-33</b></div><div class="pm" style="margin:4px 0 6px">Gerando no servidor · pronto em ~4 min · pode fechar o app</div><div class="bar"><i style="width:64%"></i></div></div>
+        <div class="box"><div class="row"><b>Ethics — Standards I-VII</b><span class="pm">✓</span></div><div class="pm">38 objetivos · 210 cards · 96 questões</div></div>
+        <div class="box"><div class="row"><b>Trivium: Lógica</b><span class="pm">✓</span></div><div class="pm">sem material · conteúdo escrito pela IA</div></div>
+      </div>
+      <div class="tab"><span>Hoje</span><span>Mapa</span><b>Fontes</b><span>Simulado</span></div>
+    </div></div><p class="cap"><b>Fontes</b>O material vira objetivos, cards e questões no servidor. O celular não precisa ficar aberto.</p></div>
+  </div>
+  <div class="nav"><button type="button" id="prev" aria-label="Tela anterior">‹ Anterior</button><button type="button" id="next" aria-label="Próxima tela">Próxima ›</button></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Seis princípios que mudam o produto</h2>
+  <div class="cols">
+    <div class="pr"><h3>1. Sessão, não biblioteca</h3><p>A tela inicial é um botão "Começar". O app escolhe a mistura certa de revisão, conteúdo novo e questões para o tempo que você tem.</p></div>
+    <div class="pr"><h3>2. Tudo entra na repetição espaçada</h3><p>Cards, questões e dissertativas na mesma fila (FSRS). Errou, volta logo; acertou várias vezes, espaça. Nada fica esquecido num "caderno de erros".</p></div>
+    <div class="pr"><h3>3. Objetivo de aprendizagem como unidade</h3><p>O material vira objetivos ("calcular a variação de preço pela duration"). Progresso, prioridade e prontidão são medidos por objetivo.</p></div>
+    <div class="pr"><h3>4. Variações e confiança</h3><p>A mesma ideia volta com números e cenários novos. Você marca a confiança antes de responder: erro com certeza é o sinal mais valioso.</p></div>
+    <div class="pr"><h3>5. Fonte em tudo</h3><p>Cada card e questão aponta o trecho de onde saiu. Dá para conferir em um toque e reportar um erro, que a IA corrige.</p></div>
+    <div class="pr"><h3>6. IA no servidor, app offline</h3><p>Conta desde o primeiro dia. A geração roda no servidor, em lotes; o app estuda sem internet e sincroniza quando pode.</p></div>
+  </div>
+</div></section>
+
+<section class="band" style="background:var(--card)"><div class="wrap">
+  <h2>O que muda em relação ao app atual</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Tema</th><th>App atual</th><th>Do zero</th></tr></thead>
+    <tbody>
+      <tr><td>Tela inicial</td><td>Revisões e blocos sugeridos, em cartões</td><td>Uma sessão pronta com um botão</td></tr>
+      <tr><td>Unidade de estudo</td><td>Bloco de ~15 min de páginas</td><td>Objetivo de aprendizagem</td></tr>
+      <tr><td>Questões</td><td>Fora da repetição espaçada; mesmas questões</td><td>Na fila FSRS, com variações</td></tr>
+      <tr><td>Geração por IA</td><td>No aparelho, com a chave do usuário; precisa do app aberto</td><td>No servidor, em lotes (metade do custo), app fechado</td></tr>
+      <tr><td>Dados</td><td>Por aparelho; backup ou sync opcional</td><td>Conta e sincronização desde o início</td></tr>
+      <tr><td>Medida de progresso</td><td>Cobertura, retenção e acerto por matéria</td><td>Prontidão calibrada pelos simulados</td></tr>
+      <tr><td>Mantém</td><td colspan="2">FSRS, pré-teste, recordação livre, formatos por prova (múltipla escolha, certo/errado, item set, dissertativa), KaTeX, provas personalizadas e "gerar sem material"</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Arquitetura, do aparelho à IA</h2>
+  <div class="flow">
+    <div class="node"><b>App (PWA)</b><small>Estuda offline; banco local; fila de mudanças para enviar</small></div>
+    <div class="node k"><b>API (Hostinger)</b><small>PHP + MySQL; contas por link no e-mail; limites e planos</small></div>
+    <div class="node"><b>Fila de geração</b><small>Material vira pedidos em lote; cron busca os resultados</small></div>
+    <div class="node"><b>Claude (Batches)</b><small>Objetivos, cards, questões, variações e correções; 50% mais barato</small></div>
+    <div class="node"><b>Pagamento</b><small>Mercado Pago ou Stripe; webhook libera o plano</small></div>
+  </div>
+  <p class="note" style="margin-top:12px">Começa na Hostinger compartilhada. Vai para VPS quando o volume ou o limite de execução do PHP pedir.</p>
+</div></section>
+
+<section class="band" style="background:var(--card)"><div class="wrap">
+  <h2>Roadmap</h2>
+  <p class="note">Barras na escala real de semanas, considerando uma pessoa construindo com ajuda do Claude.</p>
+  <div id="road"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>O que eu precisaria decidir com você</h2>
+  <div class="ask">
+    <div><b>Público âncora.</b> Começar por uma prova só (CFA, que você conhece) ou já por concursos, onde o mercado é maior?</div>
+    <div><b>Reaproveitar ou recomeçar.</b> Evoluir o app atual nessa direção (mais rápido) ou reescrever com essa estrutura (mais limpo)?</div>
+    <div><b>Preço.</b> Assinatura com cota de gerações (ex.: R$ 39-59/mês) ou créditos avulsos?</div>
+    <div><b>Nome e domínio.</b> A marca não pode usar "CFA®" no nome; precisa de um nome próprio.</div>
+  </div>
+</div></section>
+
+<script>
+{
+  const phases = [
+    { n: 'Fase 0 · Descoberta', w: 2, items: ['10 conversas com o público-alvo', 'Escolher a prova âncora e o preço inicial', 'Protótipo navegável destas telas'], goal: 'Métrica: 5 pessoas dizem que pagariam' },
+    { n: 'Fase 1 · MVP', w: 6, items: ['Contas por link no e-mail e sincronização', 'Sessão diária com cards e questões na mesma fila FSRS', 'PDF → objetivos, cards e questões no servidor (lotes)', 'Mapa de domínio e fonte em cada item', 'Uma prova âncora completa'], goal: 'Métrica: 40% dos usuários voltam na semana 2' },
+    { n: 'Fase 2 · Beta pago', w: 4, items: ['Pagamento (Pix e cartão) e limites de uso', 'Variações de questões e confiança antes de responder', 'Simulado e prontidão calibrada', 'Reportar erro, termos e LGPD'], goal: 'Métrica: 30 assinantes pagando' },
+    { n: 'Fase 3 · Crescimento', w: 8, items: ['Biblioteca de provas prontas e revisadas', 'Formatos item set e dissertativa', 'Notificação push e página de vendas', 'App Store e Google Play (Capacitor)'], goal: 'Métrica: custo de IA abaixo de 20% da receita' },
+    { n: 'Fase 4 · Escala', w: 8, items: ['VPS e monitoramento', 'Parcerias com cursinhos (B2B)', 'OCR de PDFs escaneados'], goal: 'Métrica: 500 assinantes' },
+  ];
+  const max = Math.max(...phases.map((p) => p.w));
+  document.getElementById('road').innerHTML = phases.map((p) => `<div class="ph-row"><div><h3>${p.n}</h3><div class="wk"><i style="width:${(100 * p.w) / max}%"></i><span>${p.w} sem.</span></div></div><div><ul>${p.items.map((x) => `<li>${x}</li>`).join('')}</ul><div class="goal"><b>${p.goal}</b></div></div></div>`).join('');
+
+  let s = 7;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const tones = ['#2fbf71', '#2fbf71', '#9fdcb8', '#e3e8e5', '#ff6b4a'];
+  const fill = (id, bias) => { document.getElementById(id).innerHTML = Array.from({ length: 16 }, () => `<i style="background:${tones[Math.min(4, Math.floor(rnd() * 3 + bias))]}"></i>`).join(''); };
+  fill('g1', 0.6); fill('g2', 1.8); fill('g3', 0.2);
+
+  const rail = document.getElementById('rail');
+  const step = (d) => rail.scrollBy({ left: d * 278, behavior: 'smooth' });
+  document.getElementById('prev').addEventListener('click', () => step(-1));
+  document.getElementById('next').addEventListener('click', () => step(1));
+  rail.tabIndex = 0;
+  rail.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); });
+}
+</script>
