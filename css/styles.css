@@ -140,3 +140,4 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 .intro { border-left: 4px solid var(--accent); }
 .bar.thin { display: block; height: 4px; margin: 6px 0 0; }
 .bar i { transition: width .3s ease; }
+.center { text-align: center; }

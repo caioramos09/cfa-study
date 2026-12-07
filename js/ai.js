@@ -176,20 +176,26 @@ async function call(params) {
   const c = client(s.apiKey);
   const model = params.model || s.model;
   const body = { model, max_tokens: params.max_tokens, system: params.system, messages: params.messages, output_config: params.output_config };
+  // Para diagnosticar quedas: quanto tempo durou e quanto texto já tinha chegado.
+  const t0 = Date.now();
+  let got = 0;
+  const onText = (n) => { got = n; params.onText?.(n); };
   try {
     let msg;
     if (model.startsWith('claude-haiku')) {
-      msg = await watch(c.messages.stream(body), params.onText).finalMessage();
+      msg = await watch(c.messages.stream(body), onText).finalMessage();
     } else {
       // Se o modelo principal recusar, a API refaz a requisição num modelo alternativo.
-      msg = await watch(c.beta.messages.stream({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }), params.onText).finalMessage();
+      msg = await watch(c.beta.messages.stream({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }), onText).finalMessage();
     }
     if (msg.stop_reason === 'refusal') throw new Error('O modelo recusou processar este trecho.');
     if (msg.stop_reason === 'max_tokens') throw new Error('Resposta cortada por tamanho. Tente de novo.');
     const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
     return { text, usage: msg.usage, model: msg.model };
   } catch (e) {
-    throw new Error(friendlyError(e));
+    const m = friendlyError(e);
+    const when = ` [caiu após ${Math.round((Date.now() - t0) / 1000)} s, com ${got} caracteres recebidos]`;
+    throw new Error(m.startsWith(CONN) ? m.replace('.' + CONN_HINT, when + '.' + CONN_HINT) : m);
   }
 }
 

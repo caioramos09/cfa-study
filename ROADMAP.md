@@ -145,6 +145,8 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Lembrete de backup | Ajustes mostra a data do último backup; Hoje avisa quando há estudo novo e o último backup tem 7 dias ou mais |
 | Excluir durante a geração | A geração confere se o bloco ainda existe antes de salvar, então não recria bloco nem cards |
 | Barra de progresso | Estimada pelos caracteres recebidos no streaming ÷ tamanho típico de um bloco do formato; trava em 97% até a IA terminar. Mostra "bloco X de Y" no topo de Hoje e da Biblioteca, uma barra fina no bloco e a barra dentro do bloco. Atualiza só a barra (sem redesenhar a tela) |
+| Atualização do app | O service worker confere sempre com o servidor (sem usar a cópia de 10 min do GitHub Pages), procura versão nova ao voltar para o app e recarrega sozinho quando ela é ativada, exceto no meio de estudo, quiz, simulado ou edição de prova. Ajustes mostra a versão |
+| Diagnóstico de quedas | O erro de conexão diz após quantos segundos caiu e quantos caracteres já tinham chegado. Ajustes tem "Teste de geração completa" (geração real, ~US$ 0,05) |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -199,3 +201,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Correção: app recém-instalado parecia preso em Ajustes (era a tela de escolher prova, sem explicação). Agora explica e permite importar o backup do Safari. |
 | 06/12/2026 | Itens críticos: diagnóstico da API em Ajustes, lembrete e data do último backup, e excluir material durante a geração não deixa mais cards órfãos. |
 | 06/12/2026 | Barra de progresso da geração (bloco X de Y, porcentagem estimada) em Hoje, Biblioteca e no bloco. |
+| 07/12/2026 | Diagnóstico no iPhone do usuário: chave, CORS, streaming, fallbacks e schema OK; a falha ("Load failed") é só na geração longa. Erro agora mostra tempo e caracteres recebidos; teste de geração completa em Ajustes; app se atualiza sozinho e mostra a versão. |

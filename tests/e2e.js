@@ -139,6 +139,9 @@ function sse(text) {
   failFallback = false; await page.waitForTimeout(300); expect400 = false;
   check(/❌ 3\. Troca automática/.test(diag) && diag.includes('fallbacks: unexpected field') && /✅ 2\. Resposta em streaming/.test(diag), 'diagnóstico aponta a etapa que falha, com o detalhe da API');
   await page.screenshot({ path: path.join(OUT, '1b-diag.png'), fullPage: true });
+  await page.click('[data-act=longtest]');
+  await page.waitForFunction(() => /✅ Gerou|❌/.test(document.getElementById('diag').textContent), null, { timeout: 30000 });
+  check((await page.textContent('#diag')).includes('✅ Gerou em'), 'teste de geração completa em Ajustes');
   await page.click('[data-act=save]');
   await page.click('[data-act=test]');
   await page.waitForTimeout(1000);
@@ -260,7 +263,7 @@ function sse(text) {
   const nErr = await idb(async (all) => { const ex = (await all('exams'))[0]; return (await all('questions')).filter((q) => q.examId === ex.id && q.inErrorLog).length; });
   check(!!(await page.$('[data-act=errors]')) === nErr > 0 && (nErr === 0 || (await page.textContent('[data-act=errors]')).length > 0), `caderno de erros coerente com o banco (${nErr} questões)`);
 
-  const cfaBody = apiBodies.find((x) => x.body.output_config?.format?.schema?.properties?.cards && x.body.max_tokens > 1000);
+  const cfaBody = apiBodies.find((x) => x.body.output_config?.format?.schema?.properties?.cards && x.body.messages[0].content.includes('<source>'));
   console.log('api url:', cfaBody.url, 'model:', cfaBody.body.model, 'fallbacks:', cfaBody.body.fallbacks, 'beta hdr:', cfaBody.headers['anthropic-beta'], 'browser hdr:', cfaBody.headers['anthropic-dangerous-direct-browser-access'], 'effort:', cfaBody.body.output_config.effort);
   check(cfaBody.body.system.startsWith('You are a senior CFA charterholder') && cfaBody.body.system.includes('exactly 3 options (A, B, C)') && cfaBody.body.system.includes('LaTeX in "latex"') && !!cfaBody.body.output_config.format.schema.properties.formulas.items.properties.latex, 'CFA: prompt do CFA, com LaTeX nas fórmulas');
   const um = cfaBody.body.messages[0].content;
@@ -486,7 +489,7 @@ function sse(text) {
   await p2.click('.item');
   await p2.waitForSelector('.warn');
   const connErr = await p2.textContent('.warn');
-  check(connErr.includes('Sem conexão com a API') && connErr.includes('detalhe:'), `erro de conexão mostra o detalhe (${connErr.slice(0, 90)}…)`);
+  check(connErr.includes('Sem conexão com a API') && connErr.includes('detalhe:') && /caiu após \d+ s, com \d+ caracteres/.test(connErr), `erro de conexão mostra o detalhe (${connErr.slice(0, 90)}…)`);
   await p2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await p2.waitForSelector('.steps', { timeout: 30000 });
   check(true, 'ao voltar para o app, o bloco interrompido é gerado de novo sozinho');
@@ -528,6 +531,11 @@ function sse(text) {
     return [keys[0], !!(await c.match('./vendor/katex/fonts/KaTeX_Main-Regular.woff2')), !!(await c.match('./vendor/katex/katex.min.js'))].join(' ');
   });
   check(/^estudos-v\d+ true true$/.test(sw), `service worker instalado com KaTeX no cache (${sw})`);
+  await page.click('#nav a[data-tab=settings]');
+  await page.waitForSelector('#s-key');
+  await page.goto('http://localhost:8765/#/settings');
+  await page.waitForSelector('#app-version');
+  check((await page.textContent('#app-version')) === 'Versão do app: ' + sw.split(' ')[0].replace('estudos-', ''), `Ajustes mostra a versão (${await page.textContent('#app-version')})`);
   console.log('api calls:', apiBodies.length);
   console.log('ERRORS:', errors);
   if (errors.length) fails.push('erros no console');

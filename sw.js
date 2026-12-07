@@ -1,5 +1,5 @@
 // Service worker: guarda o app para uso offline. Troque VERSION a cada publicação.
-const VERSION = 'estudos-v15';
+const VERSION = 'estudos-v16';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/db.js', './js/fsrs.js', './js/ingest.js', './js/ai.js', './js/topics.js',
@@ -22,8 +22,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // API do Claude passa direto
   // Rede primeiro (pega atualizações), cache como reserva offline.
+  // cache: 'no-cache' confere sempre com o servidor (o GitHub Pages deixaria o navegador usar cópias de até 10 min).
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
       return res;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))

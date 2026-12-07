@@ -974,6 +974,7 @@ async function viewSettings() {
   const s = settings.get();
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const est = await navigator.storage?.estimate?.();
+  const ver = ((await globalThis.caches?.keys?.().catch(() => [])) || []).filter((k) => k.startsWith('estudos-v')).sort((a, b) => +b.slice(9) - +a.slice(9))[0] || '';
   render(`
     <header class="top"><h1>Ajustes</h1></header>
     <section class="card">
@@ -984,6 +985,7 @@ async function viewSettings() {
       <label class="lbl">Modelo</label>
       <select id="s-model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
       <div class="row gap"><button class="btn" data-act="test">Testar chave</button><button class="btn" data-act="diag">Diagnóstico da API</button></div>
+      <button class="btn small" data-act="longtest">Teste de geração completa (~1-2 min, ~US$ 0,05)</button>
       <div id="diag"></div>
     </section>
     <button class="btn primary wide" data-act="save">Salvar</button>
@@ -1011,6 +1013,7 @@ async function viewSettings() {
       <button class="btn" data-act="ics">Adicionar lembrete ao calendário</button>
       <p class="muted small">Cria um evento diário no Calendário do iPhone, com alerta no horário escolhido. Notificação do próprio app exigiria um servidor (ver Fase 4 no roadmap).</p>
     </section>
+    ${ver ? `<p class="muted small center" id="app-version">Versão do app: ${esc(ver.replace('estudos-', ''))}</p>` : ''}
     <section class="card"><h2>Instalar no iPhone</h2><p class="small">No Safari: botão Compartilhar → <b>Adicionar à Tela de Início</b>. Assim o app abre em tela cheia, funciona offline e o iOS não apaga seus dados.</p>
       <p class="muted small">O app instalado guarda os dados separado do Safari. Para levar o que você já fez: exporte o backup no Safari e importe no app (a chave da API precisa ser colocada de novo).</p></section>
   `, {
@@ -1034,6 +1037,28 @@ async function viewSettings() {
       el.disabled = true;
       show([], false);
       try { show(await diagnose(exam, (rows) => show(rows, false)), true); } catch (e) { box.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+      el.disabled = false;
+    },
+    longtest: async (el) => {
+      handlers.save();
+      if (!exam) return toast('Crie uma prova primeiro.');
+      const box = document.getElementById('diag');
+      const t0 = Date.now();
+      const env = `${navigator.onLine ? 'online' : 'OFFLINE'} · ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'app instalado' : 'navegador'} · ${settings.get().model}`;
+      const paint = (msg) => { box.innerHTML = `<div class="diag"><div class="mini"><b>Teste de geração completa</b><br><span class="small">${esc(msg)}</span></div><p class="muted small">${esc(env)}</p>${diagText ? '<button class="btn small" data-act="copydiag">Copiar resultado</button>' : ''}</div>`; };
+      el.disabled = true;
+      diagText = '';
+      paint('Mantenha esta tela aberta e o iPhone desbloqueado…');
+      const fake = { title: 'Teste', text: 'Teste de diagnóstico: explique o conceito central da primeira matéria em nível introdutório.', topic: exam.topics[0]?.code, kind: 'ai', docName: 'Teste', pageFrom: 0, pageTo: 0 };
+      let last = 0;
+      try {
+        const { data } = await generateBlock(fake, exam, (p) => { if (Date.now() - last > 300) { last = Date.now(); paint(`Recebendo… ${Math.round(p * 100)}% · ${Math.round((Date.now() - t0) / 1000)} s`); } });
+        diagText = `OK geração completa: ${Math.round((Date.now() - t0) / 1000)} s, ${data.cards?.length || 0} cards, ${data.mcqs?.length || 0} questões\n${env}\n${navigator.userAgent}`;
+        paint(`✅ Gerou em ${Math.round((Date.now() - t0) / 1000)} s: ${data.cards?.length || 0} cards e ${data.mcqs?.length || 0} questões. A geração funciona neste aparelho.`);
+      } catch (e) {
+        diagText = `FALHOU geração completa: ${e.message}\n${env}\n${navigator.userAgent}`;
+        paint('❌ ' + e.message);
+      }
       el.disabled = false;
     },
     copydiag: async () => {
@@ -1308,7 +1333,11 @@ async function migrate() {
 // ---------- Roteador ----------
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
 
+let reloadPending = false;
+const BUSY_VIEWS = ['block', 'review', 'errors', 'mock', 'exam'];
+
 async function route() {
+  if (reloadPending && !BUSY_VIEWS.includes((location.hash || '#/').split('/')[1])) { location.reload(); return; }
   view.cleanup?.();
   view.cleanup = null;
   const [, name = '', arg] = (location.hash || '#/').split('/');
@@ -1359,5 +1388,17 @@ window.addEventListener('online', resumeAfterDrop);
   if ((await db.byIndex('blocks', 'status', 'queued')).length) queue.run();
   navigator.storage?.persist?.();
   route();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js');
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      // Ao voltar para o app, confere se há versão nova.
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    });
+    // Versão nova ativada: recarrega para usá-la (mas não no meio de um estudo, quiz ou simulado).
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadPending) return;
+      reloadPending = true;
+      if (!BUSY_VIEWS.includes(view.name)) location.reload();
+    });
+  }
 })();
