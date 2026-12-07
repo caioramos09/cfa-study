@@ -2,21 +2,24 @@
 // Sincronização do app Estudos entre aparelhos.
 // Guarda uma cópia (backup JSON) dos dados do app, protegida por senha.
 //
-// COMO INSTALAR (Hostinger → Gerenciador de Arquivos):
-// 1. Crie a pasta public_html/estudos
-// 2. Crie dentro dela o arquivo sync.php e cole este conteúdo
-// 3. Troque a SENHA abaixo por uma senha longa só sua (ex.: 30+ caracteres aleatórios)
-// 4. No app: Ajustes → Sincronização → endereço https://SEU-DOMINIO/estudos/sync.php e a mesma senha
+// INSTALAÇÃO MAIS SIMPLES (Hostinger → Avançado → GIT): publique o repositório na pasta "estudos".
+// O app fica em https://SEU-DOMINIO/estudos/ e este arquivo em https://SEU-DOMINIO/estudos/servidor/sync.php.
 //
-// Os dados ficam em public_html/estudos/dados/ (acesso direto bloqueado por .htaccess).
+// SENHA: na primeira sincronização, a senha digitada no app (16+ caracteres) passa a ser a senha deste servidor
+// (fica guardada só como hash em dados/senha.php). Sincronize logo depois de publicar.
+// Para trocar a senha: apague dados/senha.php no Gerenciador de Arquivos e sincronize de novo com a nova.
+// (Opcional) Em vez disso, pode fixar a senha na constante SENHA abaixo.
+//
+// Os dados ficam em dados/ (acesso direto bloqueado por .htaccess; a pasta não vai para o Git).
 
 const SENHA = 'TROQUE-POR-UMA-SENHA-LONGA';
-const ORIGEM = 'https://caioramos09.github.io'; // endereço do app
+const ORIGEM = 'https://caioramos09.github.io'; // app no GitHub Pages (o app servido no mesmo domínio não precisa)
 const LIMITE_MB = 60;
 
 $dir = __DIR__ . '/dados';
 $arquivo = $dir . '/backup.json';
 $versao = $dir . '/versao.txt';
+$senhaArq = $dir . '/senha.php';
 
 header('Access-Control-Allow-Origin: ' . ORIGEM);
 header('Access-Control-Allow-Headers: Content-Type, X-Sync-Token, X-Base-Version');
@@ -35,14 +38,22 @@ function responder($codigo, $dados) {
   exit;
 }
 
-$token = $_SERVER['HTTP_X_SYNC_TOKEN'] ?? '';
-if (SENHA === 'TROQUE-POR-UMA-SENHA-LONGA' || strlen(SENHA) < 16) responder(500, ['erro' => 'Troque a SENHA no sync.php (mínimo 16 caracteres).']);
-if (!hash_equals(SENHA, $token)) { usleep(500000); responder(401, ['erro' => 'Senha errada.']); }
+if (!is_dir($dir)) mkdir($dir, 0700, true);
+if (!is_file($dir . '/.htaccess')) file_put_contents($dir . '/.htaccess', "Require all denied\nDeny from all\n");
 
-if (!is_dir($dir)) {
-  mkdir($dir, 0700, true);
-  file_put_contents($dir . '/.htaccess', "Require all denied\nDeny from all\n");
+$token = $_SERVER['HTTP_X_SYNC_TOKEN'] ?? '';
+if (SENHA !== 'TROQUE-POR-UMA-SENHA-LONGA') {
+  $ok = strlen(SENHA) >= 16 && hash_equals(SENHA, $token);
+} elseif (is_file($senhaArq)) {
+  $ok = password_verify($token, include $senhaArq);
+} else {
+  // Primeiro uso: a senha enviada pelo app vira a senha do servidor.
+  if (strlen($token) < 16) responder(401, ['erro' => 'Defina uma senha com 16 caracteres ou mais.']);
+  file_put_contents($senhaArq, "<?php return " . var_export(password_hash($token, PASSWORD_DEFAULT), true) . ";\n", LOCK_EX);
+  $ok = true;
 }
+if (!$ok) { usleep(500000); responder(401, ['erro' => 'Senha errada.']); }
+
 $atual = is_file($versao) ? trim(file_get_contents($versao)) : '';
 
 // GET ?meta=1 → só a versão (leve, para conferir se há novidade). GET → backup completo.

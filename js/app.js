@@ -1046,8 +1046,8 @@ async function viewSettings() {
       <h2>Sincronização entre aparelhos</h2>
       <p class="muted small">Mantém iPhone e Mac com os mesmos dados, usando o arquivo <b>sync.php</b> no seu servidor (ex.: Hostinger). A chave da API não é enviada.</p>
       <label class="lbl">Endereço do sync.php</label>
-      <input id="sy-url" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/sync.php" value="${esc(s.syncUrl || '')}">
-      <label class="lbl">Senha (a mesma do sync.php)</label>
+      <input id="sy-url" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/sync.php" value="${esc(s.syncUrl || defaultSyncUrl())}">
+      <label class="lbl">Senha (na primeira vez, a que você digitar vira a senha do servidor; 16+ caracteres)</label>
       <input id="sy-token" type="password" autocomplete="off" value="${esc(s.syncToken || '')}">
       <div class="row gap"><button class="btn" data-act="syncsave">Salvar e sincronizar</button>${s.syncUrl ? '<button class="btn small" data-act="syncoff">Desativar</button>' : ''}</div>
       <p class="small" id="sy-status">Sincronização: ${syncLabel()}</p>
@@ -1311,6 +1311,8 @@ const sync = {
     } finally { this.busy = false; }
   },
 };
+// App servido pela Hostinger (Git): o sync.php fica junto, em servidor/sync.php.
+const defaultSyncUrl = () => (/github\.io$|localhost$/.test(location.hostname) ? '' : location.origin + location.pathname.replace(/[^/]*$/, '') + 'servidor/sync.php');
 const syncLabel = () => { const s = settings.get(); return !sync.on() ? 'desativada' : s.syncAt ? `última em ${new Date(s.syncAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'ainda não sincronizou'; };
 function paintSync(err) {
   const el = document.getElementById('sy-status');

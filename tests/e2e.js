@@ -554,7 +554,7 @@ function sse(text) {
     for (const f of fs.readdirSync(sdir)) if (f === 'dados') fs.rmSync(path.join(sdir, f), { recursive: true, force: true });
     const SENHA = 'senha-de-teste-bem-longa-123';
     fs.writeFileSync(path.join(sdir, 'sync.php'), fs.readFileSync(path.join(ROOT, 'servidor/sync.php'), 'utf8')
-      .replace("'TROQUE-POR-UMA-SENHA-LONGA';", `'${SENHA}';`).replace("'https://caioramos09.github.io'", "'http://localhost:8765'"));
+      .replace("'https://caioramos09.github.io'", "'http://localhost:8765'")); // senha definida no primeiro uso
     const php = spawn('php', ['-S', 'localhost:8771', '-t', sdir], { stdio: 'ignore' });
     await new Promise((r) => setTimeout(r, 800));
     const URL_SYNC = 'http://localhost:8771/sync.php';
@@ -572,15 +572,21 @@ function sse(text) {
       const d = req.result; const q = d.transaction('exams').objectStore('exams').getAll();
       const out = await new Promise((r) => { q.onsuccess = () => r(q.result.map((e) => e.name).sort()); }); d.close(); return out;
     });
-    // senha errada (o 401 no console é esperado)
+    // aparelho A: a primeira sincronização define a senha do servidor e envia
+    await setupSync(page);
+    await page.waitForFunction(() => /última em/.test(document.getElementById('sy-status').textContent));
+    const hashFile = fs.readFileSync(path.join(sdir, 'dados/senha.php'), 'utf8');
+    check(!hashFile.includes(SENHA) && hashFile.includes('$2y$'), 'primeira sincronização define a senha (guardada só como hash)');
+    const wrong = await fetch(URL_SYNC + '?meta=1', { headers: { 'X-Sync-Token': 'outra-senha-qualquer-123' } });
+    check(wrong.status === 401, 'sincronização: senha errada é recusada');
+    // senha errada pelo app (o 401 no console é esperado)
     expect401 = true;
     await setupSync(page, 'senha-errada-com-16-chars');
     await page.waitForFunction(() => /senha errada/i.test(document.getElementById('sy-status').textContent));
     await page.waitForTimeout(300); expect401 = false;
-    check(true, 'sincronização: senha errada é recusada');
-    // aparelho A envia
+    check(true, 'app mostra "senha errada"');
     await setupSync(page);
-    await page.waitForFunction(() => /última em/.test(document.getElementById('sy-status').textContent));
+    await page.waitForFunction(() => /última em|sincronizado/.test(document.getElementById('sy-status').textContent + document.getElementById('toast').textContent));
     const namesA = await examNames(page);
     check(fs.existsSync(path.join(sdir, 'dados/backup.json')) && !fs.readFileSync(path.join(sdir, 'dados/backup.json'), 'utf8').includes('sk-ant-test') && !fs.readFileSync(path.join(sdir, 'dados/backup.json'), 'utf8').includes(SENHA), 'aparelho A envia para a nuvem (sem chave da API nem senha)');
     // aparelho B (novo, vazio) baixa
