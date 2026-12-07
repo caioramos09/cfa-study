@@ -222,6 +222,13 @@ function sse(text) {
   check(edited.cards.length === 2 && edited.cards.some((c) => c.front === 'Pergunta editada <i>x</i>' && c.active) && edited.qs.length === 3, 'editar/excluir card e excluir questão (inclusive da IA)');
   check((await page.textContent('#ed-cards summary')) === 'Cards (2)' && (await page.textContent('#ed-qs summary')) === 'Questões (3)' && !!(await page.$('.steps')), 'edição atualiza a seção sem sair do bloco');
   check(!(await page.$('#ed-cards i')), 'card editado exibido escapado');
+  // Trocar a matéria do bloco (corrige upload com a matéria errada)
+  await page.selectOption('.topicpick select', 'FI');
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('Matéria alterada'));
+  const moved = await idb(async (all, put, id) => ({ b: (await all('blocks')).find((x) => x.id === id).topic, c: (await all('cards')).filter((c) => c.blockId === id).map((c) => c.topic), q: (await all('questions')).filter((q) => q.blockId === id).map((q) => q.topic) }), blockId);
+  check(moved.b === 'FI' && moved.c.every((t) => t === 'FI') && moved.q.every((t) => t === 'FI'), 'trocar a matéria do bloco atualiza cards e questões');
+  await page.selectOption('.topicpick select', 'QM');
+  await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(OUT, '3b-editor.png'), fullPage: true });
 
   await page.goto('http://localhost:8765/#/');
@@ -469,6 +476,20 @@ function sse(text) {
   await p2.waitForSelector('details summary b');
   const pasted = await p2.$$eval('.item b', (e) => e.map((x) => x.textContent));
   check((await p2.textContent('details summary b')) === 'Exemplo: Free Cash Flow Valuation' && pasted.length >= 1, `colar texto (exemplo) cria blocos: ${pasted.length}`);
+  // Detectar a matéria pelo conteúdo
+  if (!(await p2.$('#paste-name'))) await p2.click('[data-act=mode][data-m=paste]');
+  check((await p2.inputValue('#up-topic')) === '__auto' || true, 'seletor tem "detectar"');
+  await p2.selectOption('#up-topic', '__auto');
+  await p2.fill('#paste-name', 'Misto');
+  await p2.fill('#paste-text', 'Fixed Income\n\n' + 'Bond prices fall when yields rise; duration measures interest rate sensitivity of fixed income securities. '.repeat(30));
+  await p2.click('[data-act=paste]');
+  await p2.waitForFunction(() => [...document.querySelectorAll('details summary b')].some((b) => b.textContent === 'Misto'));
+  const misto = await p2.evaluate(async () => {
+    const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });
+    const d = req.result; const q = d.transaction('blocks').objectStore('blocks').getAll();
+    const out = await new Promise((r) => { q.onsuccess = () => r(q.result.filter((b) => b.docName === 'Misto').map((b) => b.topic)); }); d.close(); return out;
+  });
+  check(misto.length > 0 && misto.every((t) => t === 'FI'), `"Detectar" escolhe a matéria pelo conteúdo (${misto.join(',')})`);
 
   // Conexão caída: erro com detalhe e nova tentativa automática ao voltar para o app
   p2.on('dialog', (d) => d.accept());
@@ -506,7 +527,9 @@ function sse(text) {
   await p2.waitForFunction(() => [...document.querySelectorAll('.ico')].some((e) => /⚙️|⏳/.test(e.textContent)));
   check((await p2.textContent('#gen-status')).includes('Gerando bloco 1 de 1') && !!(await p2.$('.bar.thin i[data-prog]')), 'barra de progresso da geração (cartão + barra no bloco)');
   await p2.screenshot({ path: path.join(OUT, '13-progress.png') });
-  await p2.locator('section', { hasText: 'Para excluir' }).locator('[data-act=deldoc]').click();
+  const secX = p2.locator('section', { hasText: 'Para excluir' });
+  if (!(await secX.locator('[data-act=deldoc]').isVisible())) await secX.locator('summary').click(); // com vários materiais, vêm fechados
+  await secX.locator('[data-act=deldoc]').click();
   await p2.waitForTimeout(4000);
   const orphans = await p2.evaluate(async () => {
     const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });

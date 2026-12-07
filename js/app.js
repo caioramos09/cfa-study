@@ -71,6 +71,23 @@ function setNav(name) {
 }
 
 const topicOptions = (sel) => exam.topics.map((t) => `<option value="${esc(t.code)}" ${t.code === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+const AUTO = '__auto';
+// Matéria pelo texto do bloco: procura o nome (e o código) de cada matéria, com peso maior no título.
+const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function detectTopic(title, text) {
+  const t = norm(title), body = norm(String(text || '').slice(0, 2500));
+  let best = null, bestScore = 0;
+  for (const tp of exam.topics) {
+    const name = norm(tp.name);
+    const words = name.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+    const count = (hay, needle) => (needle ? hay.split(needle).length - 1 : 0);
+    let score = count(t, name) * 10 + count(body, name) * 3;
+    for (const w of words) score += (t.includes(w) ? 2 : 0) + Math.min(3, count(body, w)) * 0.3;
+    if (new RegExp(`\\b${norm(tp.code)}\\b`).test(t)) score += 4;
+    if (score > bestScore) { best = tp.code; bestScore = score; }
+  }
+  return bestScore >= 2 ? best : null;
+}
 
 const examPicker = () => `<select class="exam-pick" data-change="pickexam" aria-label="Prova ativa">
   ${exams.map((e) => `<option value="${esc(e.id)}" ${e.id === exam.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
@@ -89,7 +106,7 @@ const queue = {
   async add(blockIds) {
     for (const id of blockIds) {
       const b = await db.get('blocks', id);
-      if (b && (b.status === 'raw' || b.status === 'error')) { b.status = 'queued'; b.error = ''; b.retries = 0; await db.put('blocks', b); }
+      if (b && (b.status === 'raw' || b.status === 'error' || (b.status === 'queued' && !this.running))) { b.status = 'queued'; b.error = ''; b.retries = 0; await db.put('blocks', b); }
     }
     this.run();
   },
@@ -346,14 +363,15 @@ async function viewLibrary() {
   const byDoc = {};
   for (const b of blocks) (byDoc[b.docId] ||= []).push(b);
   docs.sort((a, b) => b.addedAt - a.addedAt);
-  const pendingAll = blocks.filter((b) => b.status === 'raw' || b.status === 'error').length;
+  const isPending = (b) => b.status === 'raw' || b.status === 'error' || (b.status === 'queued' && !queue.running);
+  const pendingAll = blocks.filter(isPending).length;
   render(`
     <header class="top"><h1>Biblioteca</h1><span class="chip">${esc(exam.name)}</span></header>
     ${genCard()}
     <section class="card">
       <h2>Adicionar conteúdo</h2>
       <label class="lbl">1. Matéria</label>
-      <select id="up-topic" data-change="topic">${topicOptions(libTopic)}</select>
+      <select id="up-topic" data-change="topic">${exam.topics.length > 1 ? `<option value="${AUTO}" ${!libTopic || libTopic === AUTO ? 'selected' : ''}>🔎 Detectar pelo conteúdo de cada bloco</option>` : ''}${topicOptions(libTopic)}</select>
       <label class="lbl">2. Como?</label>
       <div class="choices">
         <label class="choice">
@@ -366,18 +384,18 @@ async function viewLibrary() {
       <div id="up-panel">${libPanel()}</div>
       <div id="up-status"></div>
     </section>
-    ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p><button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
+    ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p>${!settings.get().apiKey ? '<p class="warn small">⚠️ Falta a chave da API neste app (cada app/navegador guarda a sua). Coloque em Ajustes.</p>' : ''}<button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
     ${docs.map((d) => {
       const bs = (byDoc[d.id] || []).sort((a, b) => a.order - b.order);
       const done = bs.filter((b) => b.studiedAt).length;
       const ready = bs.filter((b) => b.status === 'ready').length;
       return `<section class="card">
         <details ${docs.length <= 2 ? 'open' : ''}>
-          <summary><b>${esc(d.name)}</b><br><span class="muted small">${esc(topicName(exam, d.topic))} · ${bs.length} blocos · ${ready} prontos · ${done} estudados</span></summary>
+          <summary><b>${esc(d.name)}</b><br><span class="muted small">${d.topic ? esc(topicName(exam, d.topic)) : 'Várias matérias'} · ${bs.length} blocos · ${ready} prontos · ${done} estudados</span></summary>
           <div class="bar"><i style="width:${bs.length ? (100 * done / bs.length) : 0}%"></i></div>
           ${bs.map(blockRow).join('')}
           <div class="row gap">
-            ${bs.some((b) => b.status === 'raw' || b.status === 'error') ? `<button class="btn small" data-act="gendoc" data-id="${d.id}">Gerar pendentes</button>` : ''}
+            ${bs.some(isPending) ? `<button class="btn small" data-act="gendoc" data-id="${d.id}">Gerar pendentes</button>` : ''}
             <button class="btn small danger" data-act="deldoc" data-id="${d.id}">Excluir</button>
           </div>
         </details></section>`;
@@ -402,6 +420,7 @@ async function viewLibrary() {
     nosource: async (el) => {
       if (!settings.get().apiKey) return toast('Configure a chave da API em Ajustes.');
       const topic = document.getElementById('up-topic').value;
+      if (topic === AUTO) return toast('Escolha a matéria no passo 1 (a IA precisa saber o assunto).');
       const focus = document.getElementById('ns-focus').value.trim();
       const n = +document.getElementById('ns-n').value;
       const examId = exam.id;
@@ -436,8 +455,8 @@ async function viewLibrary() {
       } catch { toast('Não consegui carregar o exemplo (precisa de internet na primeira vez).'); }
     },
     open: (el) => go('#/block/' + el.dataset.id),
-    genall: async () => { await queue.add(blocks.filter((b) => b.status === 'raw' || b.status === 'error').map((b) => b.id)); viewLibrary(); },
-    gendoc: async (el) => { await queue.add((byDoc[el.dataset.id] || []).filter((b) => b.status === 'raw' || b.status === 'error').map((b) => b.id)); viewLibrary(); },
+    genall: async () => { await queue.add(blocks.filter(isPending).map((b) => b.id)); viewLibrary(); },
+    gendoc: async (el) => { await queue.add((byDoc[el.dataset.id] || []).filter(isPending).map((b) => b.id)); viewLibrary(); },
     deldoc: async (el) => {
       if (!confirm('Excluir este material, seus blocos, cards e questões?')) return;
       const bs = byDoc[el.dataset.id] || [];
@@ -470,9 +489,13 @@ async function handleUpload(files, topic) {
       if (looksLikeToc(pages) && !confirm(`"${file.name}" parece ser só um sumário ou índice. Os blocos e as questões sairiam sobre a lista de capítulos.\n\nPara a IA escrever o conteúdo de cada capítulo, cancele e use "Gerar com IA". Para montar as matérias a partir do sumário, use Nova prova → Criar com IA.\n\nEnviar mesmo assim?`)) continue;
       const parts = chunk(pages, kind);
       const now = Date.now();
-      const doc = { id: uid(), examId, name: file.name.replace(/\.[^.]+$/, ''), topic, kind, pages: pages.length, addedAt: now };
+      // "Detectar": cada bloco recebe a matéria cujo nome aparece no seu título/texto (senão, a anterior ou a primeira).
+      let prev = exam.topics[0]?.code;
+      const topicsOf = parts.map((p) => (topic === AUTO ? (prev = detectTopic(p.guessTitle, p.text) || prev) : topic));
+      const docTopic = topicsOf.every((x) => x === topicsOf[0]) ? topicsOf[0] : '';
+      const doc = { id: uid(), examId, name: file.name.replace(/\.[^.]+$/, ''), topic: docTopic, kind, pages: pages.length, addedAt: now };
       const blocks = parts.map((p, i) => ({
-        id: uid(), examId, docId: doc.id, docName: doc.name, topic, kind, order: i, createdAt: now,
+        id: uid(), examId, docId: doc.id, docName: doc.name, topic: topicsOf[i], kind, order: i, createdAt: now,
         title: `${i + 1}. ${p.guessTitle}`, text: p.text, words: p.words, pageFrom: p.pageFrom, pageTo: p.pageTo, status: 'raw',
       }));
       await db.put('docs', doc);
@@ -500,16 +523,19 @@ async function viewBlock(id) {
   if (b.status !== 'ready') {
     render(`
       <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
+      ${topicPicker(b)}
       <section class="card">
         ${b.status === 'error' ? `<p class="warn">⚠️ ${esc(b.error)}</p>` : ''}
         ${b.status === 'generating' ? `<p id="gen-status" class="small">${genStatusText()}</p><div class="bar"><i id="gen-bar" style="width:${Math.round(queue.pct * 100)}%"></i></div><p class="muted small">Mantenha o app aberto e a tela ligada.</p>`
-          : b.status === 'queued' ? '<p>⏳ Na fila de geração… mantenha o app aberto.</p>' : `<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
+          : b.status === 'queued' && queue.running ? '<p>⏳ Na fila de geração… mantenha o app aberto.</p>'
+          : `${!settings.get().apiKey ? '<p class="warn small">⚠️ Falta a chave da API neste app. Coloque em Ajustes.</p>' : ''}<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
         <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
       </section>
       ${editorSection(ed)}
       <section class="card"><h2>${b.kind === 'ai' ? 'Escopo (sem material)' : 'Texto original'}</h2><div class="src">${nl(b.text)}</div></section>
     `, {
       back: () => history.back(),
+      settopic: (el) => setBlockTopic(b, el.value),
       gen: async () => { await queue.add([id]); viewBlock(id); },
       read: async () => { await finishBlock(b, cards); viewBlock(id); },
       ...editorHandlers(b, ed),
@@ -615,12 +641,14 @@ async function viewBlock(id) {
     }
     render(`
       <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
+      ${topicPicker(b)}
       ${progress}${body}
       ${step !== 'done' ? `<button class="btn primary wide" data-act="next">${nextLabel}</button>` : ''}
       ${step === 'lesson' ? editorSection(ed) : ''}
       ${step === 'lesson' ? '<button class="btn small wide" data-act="regen">Gerar de novo com IA</button>' : ''}
     `, {
       back: () => history.back(),
+      settopic: (el) => setBlockTopic(b, el.value),
       home: () => go('#/'),
       ans: async (el) => {
         const q = [...pre, ...post].find((x) => x.id === el.dataset.q);
@@ -721,6 +749,23 @@ function editorHandlers(b, ed) {
       refill();
     },
   };
+}
+
+// Matéria do bloco (corrige uploads com a matéria errada). Muda também os cards e as questões dele.
+const topicPicker = (b) => {
+  const ex = examsById[b.examId] || exam;
+  return `<label class="topicpick small">Matéria: <select data-change="settopic">${ex.topics.map((t) => `<option value="${esc(t.code)}" ${t.code === b.topic ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>`;
+};
+async function setBlockTopic(b, code) {
+  b.topic = code;
+  await db.put('blocks', b);
+  const [cs, qs] = await Promise.all([db.byIndex('cards', 'blockId', b.id), db.byIndex('questions', 'blockId', b.id)]);
+  await db.putMany('cards', cs.map((c) => ({ ...c, topic: code })));
+  await db.putMany('questions', qs.map((q) => ({ ...q, topic: code })));
+  const siblings = (await db.byIndex('blocks', 'docId', b.docId));
+  const doc = await db.get('docs', b.docId);
+  if (doc) { doc.topic = siblings.every((x) => x.topic === code) ? code : ''; await db.put('docs', doc); }
+  toast(`Matéria alterada para ${topicName(examsById[b.examId] || exam, code)}.`);
 }
 
 async function finishBlock(b, cards) {
