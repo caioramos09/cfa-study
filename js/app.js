@@ -1,4 +1,4 @@
-import { db, uid, settings, legacySettings } from './db.js';
+import { db, uid, settings, legacySettings, changes } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
 import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, MODELS } from './ai.js';
@@ -998,6 +998,16 @@ async function viewSettings() {
       <p class="muted small">Idioma do conteúdo, data da prova, blocos por dia e formato das questões são definidos em cada prova.</p>
     </section>
     <section class="card">
+      <h2>Sincronização entre aparelhos</h2>
+      <p class="muted small">Mantém iPhone e Mac com os mesmos dados, usando o arquivo <b>sync.php</b> no seu servidor (ex.: Hostinger). A chave da API não é enviada.</p>
+      <label class="lbl">Endereço do sync.php</label>
+      <input id="sy-url" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/sync.php" value="${esc(s.syncUrl || '')}">
+      <label class="lbl">Senha (a mesma do sync.php)</label>
+      <input id="sy-token" type="password" autocomplete="off" value="${esc(s.syncToken || '')}">
+      <div class="row gap"><button class="btn" data-act="syncsave">Salvar e sincronizar</button>${s.syncUrl ? '<button class="btn small" data-act="syncoff">Desativar</button>' : ''}</div>
+      <p class="small" id="sy-status">Sincronização: ${syncLabel()}</p>
+    </section>
+    <section class="card">
       <h2>Dados</h2>
       <p class="small">Armazenamento: ${persisted ? '🔒 protegido' : '⚠️ não protegido (instale na Tela de Início)'}${est ? ` · ${(est.usage / 1048576).toFixed(1)} MB usados` : ''}</p>
       <p class="small">Último backup: <b id="bk-last">${backupLabel(s.lastBackup)}</b></p>
@@ -1061,6 +1071,16 @@ async function viewSettings() {
       }
       el.disabled = false;
     },
+    syncsave: async () => {
+      const url = document.getElementById('sy-url').value.trim();
+      const token = document.getElementById('sy-token').value.trim();
+      if (!/^https:\/\//.test(url) && !/^http:\/\/localhost/.test(url)) return toast('O endereço precisa começar com https://');
+      if (token.length < 16) return toast('Use a senha do sync.php (16 caracteres ou mais).');
+      const changed = url !== settings.get().syncUrl;
+      settings.set({ syncUrl: url, syncToken: token, ...(changed ? { syncVersion: '', syncAt: 0 } : {}) });
+      await sync.run(false);
+    },
+    syncoff: () => { settings.set({ syncUrl: '', syncToken: '', syncVersion: '', syncAt: 0 }); toast('Sincronização desativada.'); viewSettings(); },
     copydiag: async () => {
       try { await navigator.clipboard.writeText(diagText); toast('Copiado. Cole na conversa com o Claude.'); } catch { toast('Não consegui copiar; tire um print da tela.'); }
     },
@@ -1112,11 +1132,38 @@ function reminderIcs(hhmm) {
   toast(`Lembrete diário às ${h}:${m}: abra o arquivo e toque em "Adicionar".`, 5000);
 }
 
-async function exportBackup() {
-  const data = { app: 'cfa-study', version: 2, exportedAt: new Date().toISOString(), settings: { ...settings.get(), apiKey: '' } };
+// Configurações que nunca saem do aparelho (nem no backup, nem na sincronização).
+const LOCAL_ONLY = ['apiKey', 'syncUrl', 'syncToken', 'syncVersion', 'syncAt', 'lastBackup'];
+
+async function buildBackup() {
+  const s = settings.get();
+  for (const k of LOCAL_ONLY) delete s[k];
+  const data = { app: 'cfa-study', version: 2, exportedAt: new Date().toISOString(), settings: s };
   for (const st of db.stores) data[st] = await db.all(st);
   // Infinity não existe em JSON: cards inativos usam due = null.
   data.cards = data.cards.map((c) => ({ ...c, due: Number.isFinite(c.due) ? c.due : null }));
+  return data;
+}
+
+async function applyBackup(data) {
+  if (data.app !== 'cfa-study') throw new Error('Arquivo não é um backup deste app.');
+  await changes.silently(async () => {
+    for (const st of db.stores) {
+      await db.clear(st);
+      let rows = data[st] || [];
+      if (st === 'cards') rows = rows.map((c) => ({ ...c, due: c.due ?? Infinity }));
+      await db.putMany(st, rows);
+    }
+  });
+  const keep = Object.fromEntries(LOCAL_ONLY.map((k) => [k, settings.get()[k]]));
+  const incoming = { ...data.settings };
+  for (const k of LOCAL_ONLY) delete incoming[k];
+  settings.set({ ...incoming, ...keep });
+  await changes.silently(migrate);
+}
+
+async function exportBackup() {
+  const data = await buildBackup();
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], `estudos-backup-${dayKey(Date.now())}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
@@ -1144,19 +1191,90 @@ async function importBackup(file) {
     // "cfa-study" é o identificador interno do formato (mantido para aceitar backups antigos, version 1, sem provas).
     if (data.app !== 'cfa-study') throw new Error('Arquivo não é um backup deste app.');
     if (!confirm('Importar substitui todos os dados atuais. Continuar?')) return;
-    for (const st of db.stores) {
-      await db.clear(st);
-      let rows = data[st] || [];
-      if (st === 'cards') rows = rows.map((c) => ({ ...c, due: c.due ?? Infinity }));
-      await db.putMany(st, rows);
-    }
-    const { apiKey } = settings.get();
-    settings.set({ ...data.settings, apiKey });
-    await migrate();
+    await applyBackup(data);
+    // Importar é uma mudança local: com sincronização ativa, vai para a nuvem no próximo envio.
+    localStorage.setItem('estudos-changed', String(Date.now()));
     toast('Backup importado.');
     go('#/');
   } catch (e) { toast('Erro ao importar: ' + e.message, 5000); }
 }
+
+// ---------- SINCRONIZAÇÃO (servidor próprio, ex.: Hostinger: servidor/sync.php) ----------
+// Guarda o backup inteiro na nuvem. Ao abrir/voltar ao app: baixa se a nuvem mudou; depois de estudar: envia.
+// Se os dois lados mudaram, pergunta qual manter.
+const sync = {
+  busy: false,
+  on: () => { const s = settings.get(); return !!(s.syncUrl && s.syncToken); },
+  dirty: () => changes.last() > (settings.get().syncAt || 0),
+  async req(method, { query = '', body, base } = {}) {
+    const s = settings.get();
+    const headers = { 'X-Sync-Token': s.syncToken };
+    if (body) headers['Content-Type'] = 'application/json';
+    if (base !== undefined) headers['X-Base-Version'] = base;
+    let res;
+    try { res = await fetch(s.syncUrl + query, { method, headers, body, cache: 'no-store' }); } catch (e) {
+      throw new Error(`Não consegui falar com o servidor de sincronização (${e.message}). Confira o endereço e a internet.`);
+    }
+    if (res.status === 401) throw new Error('Sincronização: senha errada (confira o sync.php e Ajustes).');
+    return res;
+  },
+  async push(force = false) {
+    const data = await buildBackup();
+    data.syncedAt = String(Date.now());
+    const res = await this.req('PUT', { query: force ? '?force=1' : '', body: JSON.stringify(data), base: settings.get().syncVersion || '' });
+    if (res.status === 409) return 'conflict';
+    if (!res.ok) throw new Error(`Sincronização: erro ${res.status} ao enviar. ${(await res.text()).slice(0, 120)}`);
+    settings.set({ syncVersion: (await res.json()).version, syncAt: Date.now() });
+    return 'pushed';
+  },
+  async pull() {
+    if (queue.running) return 'later'; // não troca os dados durante a geração
+    const res = await this.req('GET');
+    if (res.status === 404) return 'empty';
+    if (!res.ok) throw new Error(`Sincronização: erro ${res.status} ao baixar.`);
+    const data = await res.json();
+    await applyBackup(data);
+    settings.set({ syncVersion: String(data.syncedAt), syncAt: Date.now() });
+    return 'pulled';
+  },
+  // Decide o que fazer. auto=true: chamado sozinho (abrir, voltar, depois de mudanças).
+  async run(auto = true) {
+    if (!this.on() || this.busy || (auto && !navigator.onLine)) return;
+    if (auto && BUSY_VIEWS.includes(view.name)) return; // não troca a tela no meio de um estudo
+    this.busy = true;
+    try {
+      const meta = await (await this.req('GET', { query: '?meta=1' })).json();
+      const remote = meta.version || '';
+      const known = settings.get().syncVersion || '';
+      const hasLocal = (await db.count('exams')) > 0;
+      let r = 'same';
+      if (!remote) r = hasLocal ? await this.push() : 'empty';
+      else if (remote === known) r = this.dirty() ? await this.push() : 'same';
+      else if (!hasLocal || (known && !this.dirty())) r = await this.pull();
+      else r = 'conflict';
+      if (r === 'conflict') {
+        const baixar = confirm('Este aparelho e a nuvem têm mudanças diferentes.\n\nOK = usar os dados da NUVEM (as mudanças deste aparelho são descartadas).\nCancelar = enviar ESTE aparelho para a nuvem (substitui o que está lá).');
+        r = baixar ? await this.pull() : await this.push(true);
+      }
+      if (r === 'pulled') { toast('Dados atualizados da nuvem.'); route(); }
+      if (r === 'pushed' && !auto) toast('Enviado para a nuvem.');
+      if (r === 'same' && !auto) toast('Já está tudo sincronizado.');
+      paintSync();
+    } catch (e) {
+      if (!auto) toast(e.message, 6000);
+      paintSync(e.message);
+    } finally { this.busy = false; }
+  },
+};
+const syncLabel = () => { const s = settings.get(); return !sync.on() ? 'desativada' : s.syncAt ? `última em ${new Date(s.syncAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'ainda não sincronizou'; };
+function paintSync(err) {
+  const el = document.getElementById('sy-status');
+  if (el) el.textContent = err ? `⚠️ ${err}` : `Sincronização: ${syncLabel()}`;
+}
+let syncT = 0;
+addEventListener('estudos-change', () => { if (!sync.on()) return; clearTimeout(syncT); syncT = setTimeout(() => sync.run(true), 15000); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync.run(true); else if (sync.on() && sync.dirty()) sync.run(true); });
+addEventListener('online', () => sync.run(true));
 
 // ---------- PROVA (criar / editar) ----------
 const topicsText = (e) => e.topics.map((t) => `${t.code} | ${t.name} | ${t.weight}`).join('\n');
@@ -1388,6 +1506,7 @@ window.addEventListener('online', resumeAfterDrop);
   if ((await db.byIndex('blocks', 'status', 'queued')).length) queue.run();
   navigator.storage?.persist?.();
   route();
+  sync.run(true);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {

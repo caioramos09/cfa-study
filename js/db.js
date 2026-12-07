@@ -11,6 +11,11 @@ const STORES = {
 };
 
 let dbp;
+let quiet = false; // true enquanto aplica dados vindos da sincronização (não conta como mudança local)
+export const changes = {
+  last: () => +(localStorage.getItem('estudos-changed') || 0),
+  async silently(fn) { quiet = true; try { return await fn(); } finally { quiet = false; } },
+};
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
@@ -36,6 +41,7 @@ async function tx(store, mode, fn) {
   const t = db.transaction(store, mode);
   const result = fn(t.objectStore(store));
   await new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+  if (mode === 'readwrite' && !quiet) { localStorage.setItem('estudos-changed', String(Date.now())); dispatchEvent(new Event('estudos-change')); }
   return result instanceof IDBRequest ? result.result : result;
 }
 

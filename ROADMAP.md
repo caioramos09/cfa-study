@@ -104,7 +104,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 
 | Item | O que exige | Custo aproximado | Trade-off |
 |---|---|---|---|
-| Sincronização entre aparelhos | Um backend com banco e login (ex.: Supabase, Firebase ou Cloudflare D1/Workers) e lógica de mesclagem quando os dois aparelhos mudam o mesmo card | US$ 0 no plano grátis para 1 pessoa; ~US$ 5-25/mês se passar dos limites | ✅ iPhone + iPad/computador em dia · ❌ Conta, senha, dados saem do aparelho, mais código para manter. **Alternativa já existente:** backup manual (exportar no iCloud Drive e importar no outro aparelho) |
+| ~~Sincronização entre aparelhos~~ 🟢 **Feita (07/12/2026), a pedido do usuário** | Um arquivo PHP no servidor do usuário (Hostinger: `servidor/sync.php`) guarda o backup inteiro, protegido por senha | Já pago (Hostinger do usuário) | ✅ iPhone e Mac com os mesmos dados · ❌ Os dados (sem a chave da API) ficam também no servidor do usuário; conflito resolvido por escolha (não mescla card a card) |
 | Notificação push de verdade | Servidor que guarda a "inscrição" Web Push do aparelho e dispara no horário (ex.: Cloudflare Worker com agendamento + chaves VAPID). No iOS só funciona com o app na Tela de Início (iOS 16.4+) | US$ 0 no plano grátis do Cloudflare | ✅ Lembrete com o nº de revisões do dia · ❌ Servidor e chaves para manter. **Hoje:** evento recorrente no Calendário (.ics), sem servidor |
 | OCR para PDFs escaneados | (a) Mandar as páginas como imagem para o Claude (visão), que extrai o texto; ou (b) Tesseract.js no aparelho, sem servidor | (a) ~US$ 0,01-0,03 por página com Sonnet (um livro de 300 páginas: ~US$ 3-9); (b) grátis | (a) ✅ Ótima qualidade, inclusive tabelas e fórmulas · ❌ Custo por página e envio das imagens · (b) ✅ Grátis e offline · ❌ ~10 MB a mais no app, lento no iPhone, erra mais em fórmulas |
 
@@ -113,6 +113,8 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 ## Decisões
 
 **Diretriz geral:** o app é para uso pessoal. Tudo simples: sem backend, sem contas, sem complexidade pensando em outros usuários. Ela desempata as escolhas abaixo.
+
+**Exceção (07/12/2026, decisão do usuário):** sincronização entre aparelhos usando o servidor que ele já tem (Hostinger), com um único arquivo PHP. Continua sem contas, sem banco e sem servidor nosso.
 
 ### Fase 1.5
 | Decisão | Escolha |
@@ -147,6 +149,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Barra de progresso | Estimada pelos caracteres recebidos no streaming ÷ tamanho típico de um bloco do formato; trava em 97% até a IA terminar. Mostra "bloco X de Y" no topo de Hoje e da Biblioteca, uma barra fina no bloco e a barra dentro do bloco. Atualiza só a barra (sem redesenhar a tela) |
 | Atualização do app | O service worker confere sempre com o servidor (sem usar a cópia de 10 min do GitHub Pages), procura versão nova ao voltar para o app e recarrega sozinho quando ela é ativada, exceto no meio de estudo, quiz, simulado ou edição de prova. Ajustes mostra a versão |
 | Diagnóstico de quedas | O erro de conexão diz após quantos segundos caiu e quantos caracteres já tinham chegado. Ajustes tem "Teste de geração completa" (geração real, ~US$ 0,05) |
+| Sincronização | `servidor/sync.php` (Hostinger) guarda o backup inteiro com senha. O app baixa ao abrir/voltar se a nuvem mudou e envia 15 s depois de mudanças (e ao sair). Se os dois lados mudaram, pergunta qual manter. Chave da API, senha e endereço nunca saem do aparelho |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -202,3 +205,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 06/12/2026 | Itens críticos: diagnóstico da API em Ajustes, lembrete e data do último backup, e excluir material durante a geração não deixa mais cards órfãos. |
 | 06/12/2026 | Barra de progresso da geração (bloco X de Y, porcentagem estimada) em Hoje, Biblioteca e no bloco. |
 | 07/12/2026 | Diagnóstico no iPhone do usuário: chave, CORS, streaming, fallbacks e schema OK; a falha ("Load failed") é só na geração longa. Erro agora mostra tempo e caracteres recebidos; teste de geração completa em Ajustes; app se atualiza sozinho e mostra a versão. |
+| 07/12/2026 | Sincronização entre aparelhos via Hostinger (sync.php + Ajustes → Sincronização). No Mac, a geração longa funciona (o problema era o iPhone cortar a conexão). |

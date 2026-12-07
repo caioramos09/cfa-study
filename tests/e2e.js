@@ -3,6 +3,7 @@ const { chromium, devices } = require('playwright');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
+const { spawn, spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = process.env.OUT_DIR || require('os').tmpdir();
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.woff2': 'font/woff2' };
@@ -63,8 +64,9 @@ function sse(text) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-  let expect400 = false; // 400 simulados de propósito no teste do diagnóstico
-  page.on('console', (m) => { if (m.type() === 'error' && !(expect400 && m.text().includes('status of 400'))) errors.push('console: ' + m.text()); });
+  let expect400 = false;
+  let expect401 = false; // 401 esperado no teste de senha errada da sincronização // 400 simulados de propósito no teste do diagnóstico
+  page.on('console', (m) => { if (m.type() === 'error' && !(expect400 && m.text().includes('status of 400')) && !(expect401 && m.text().includes('status of 401'))) errors.push('console: ' + m.text()); });
   const apiBodies = [];
   let failFallback = false;
   await page.route('https://api.anthropic.com/**', async (route) => {
@@ -522,6 +524,91 @@ function sse(text) {
     return seen;
   });
   check(steps.length >= 4 && steps.every((v, i) => i === 0 || v >= steps[i - 1]) && steps.at(-1) <= 0.97, `progresso sobe conforme a resposta chega (${steps.map((v) => Math.round(v * 100) + '%').join(' → ')})`);
+
+  // ---- 9. Sincronização entre aparelhos (servidor/sync.php num PHP local) ----
+  if (spawnSync('php', ['-v']).status === 0) {
+    const sdir = path.join(OUT, 'syncsrv'); fs.mkdirSync(sdir, { recursive: true });
+    for (const f of fs.readdirSync(sdir)) if (f === 'dados') fs.rmSync(path.join(sdir, f), { recursive: true, force: true });
+    const SENHA = 'senha-de-teste-bem-longa-123';
+    fs.writeFileSync(path.join(sdir, 'sync.php'), fs.readFileSync(path.join(ROOT, 'servidor/sync.php'), 'utf8')
+      .replace("'TROQUE-POR-UMA-SENHA-LONGA';", `'${SENHA}';`).replace("'https://caioramos09.github.io'", "'http://localhost:8765'"));
+    const php = spawn('php', ['-S', 'localhost:8771', '-t', sdir], { stdio: 'ignore' });
+    await new Promise((r) => setTimeout(r, 800));
+    const URL_SYNC = 'http://localhost:8771/sync.php';
+    const clearToast = (pg) => pg.evaluate(() => { document.getElementById('toast').textContent = ''; });
+    const setupSync = async (pg, token = SENHA) => {
+      await pg.goto('http://localhost:8765/#/settings');
+      await pg.waitForSelector('#sy-url');
+      await pg.fill('#sy-url', URL_SYNC);
+      await pg.fill('#sy-token', token);
+      await clearToast(pg);
+      await pg.click('[data-act=syncsave]');
+    };
+    const examNames = (pg) => pg.evaluate(async () => {
+      const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });
+      const d = req.result; const q = d.transaction('exams').objectStore('exams').getAll();
+      const out = await new Promise((r) => { q.onsuccess = () => r(q.result.map((e) => e.name).sort()); }); d.close(); return out;
+    });
+    // senha errada (o 401 no console é esperado)
+    expect401 = true;
+    await setupSync(page, 'senha-errada-com-16-chars');
+    await page.waitForFunction(() => /senha errada/i.test(document.getElementById('sy-status').textContent));
+    await page.waitForTimeout(300); expect401 = false;
+    check(true, 'sincronização: senha errada é recusada');
+    // aparelho A envia
+    await setupSync(page);
+    await page.waitForFunction(() => /última em/.test(document.getElementById('sy-status').textContent));
+    const namesA = await examNames(page);
+    check(fs.existsSync(path.join(sdir, 'dados/backup.json')) && !fs.readFileSync(path.join(sdir, 'dados/backup.json'), 'utf8').includes('sk-ant-test') && !fs.readFileSync(path.join(sdir, 'dados/backup.json'), 'utf8').includes(SENHA), 'aparelho A envia para a nuvem (sem chave da API nem senha)');
+    // aparelho B (novo, vazio) baixa
+    const ctxB = await browser.newContext({ ...devices['iPhone 13'] });
+    const pB = await ctxB.newPage();
+    pB.on('pageerror', (e) => errors.push('pageerror(B): ' + e.message));
+    pB.on('console', (m) => { if (m.type() === 'error') errors.push('console(B): ' + m.text()); });
+    pB.on('dialog', (d) => d.accept());
+    await pB.goto('http://localhost:8765/');
+    await pB.waitForSelector('[data-t=I]');
+    await setupSync(pB);
+    await pB.waitForFunction(() => /Dados atualizados da nuvem/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
+    check(JSON.stringify(await examNames(pB)) === JSON.stringify(namesA), `aparelho B novo recebe as provas da nuvem (${namesA.length})`);
+    // B muda (nova prova) e envia; A (sem mudanças) recebe ao sincronizar
+    await pB.goto('http://localhost:8765/#/exam/new');
+    await pB.waitForSelector('[data-t=custom]');
+    await pB.click('[data-t=custom]');
+    await pB.fill('#ex-name', 'Prova criada no B');
+    await pB.fill('#ex-topics', 'X | Matéria X | 100');
+    await pB.click('[data-act=save]');
+    await pB.waitForSelector('.exam-pick');
+    await pB.goto('http://localhost:8765/#/settings');
+    await pB.waitForSelector('#sy-url');
+    await clearToast(pB);
+    await pB.click('[data-act=syncsave]');
+    await pB.waitForFunction(() => /Enviado para a nuvem/.test(document.getElementById('toast').textContent));
+    await page.goto('http://localhost:8765/#/settings');
+    await page.waitForSelector('#sy-url');
+    await clearToast(page);
+    await page.click('[data-act=syncsave]');
+    await page.waitForFunction(() => /Dados atualizados da nuvem/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
+    check((await examNames(page)).includes('Prova criada no B'), 'mudança feita no B chega ao A');
+    // conflito: os dois mudam; A pergunta e escolhe a nuvem
+    await pB.evaluate(() => localStorage.setItem('estudos-changed', String(Date.now() + 1000)));
+    await clearToast(pB);
+    await pB.click('[data-act=syncsave]');
+    await pB.waitForFunction(() => /Enviado para a nuvem/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => localStorage.setItem('estudos-changed', String(Date.now() + 1000)));
+    let conflictMsg = '';
+    page.removeAllListeners('dialog');
+    page.on('dialog', (d) => { if (d.message().includes('mudanças diferentes')) conflictMsg = d.message(); d.accept(); });
+    await clearToast(page);
+    await page.click('[data-act=syncsave]');
+    await page.waitForFunction(() => /Dados atualizados da nuvem/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
+    check(conflictMsg.includes('NUVEM') && conflictMsg.includes('ESTE aparelho'), 'conflito: pergunta qual versão manter');
+    check((await page.inputValue('#s-key')) === 'sk-ant-test', 'sincronizar não apaga a chave da API do aparelho');
+    await page.click('[data-act=syncoff]'); // desliga antes de parar o servidor de teste
+    await pB.evaluate(() => { const s = JSON.parse(localStorage.getItem('cfa-settings')); s.syncUrl = ''; localStorage.setItem('cfa-settings', JSON.stringify(s)); });
+    await ctxB.close();
+    php.kill();
+  } else console.log('(php não instalado: teste de sincronização pulado)');
 
   const sw = await page.evaluate(async () => {
     const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);
