@@ -110,6 +110,80 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 
 ---
 
+## Visão comercial: vender o app ⚪ (planejamento; nada executado)
+
+> Hoje o app é pessoal: cada aparelho guarda os próprios dados e usa a chave da API do próprio usuário. Para vender, três coisas mudam de natureza:
+> 1. **A IA passa a rodar num servidor nosso.** Cliente não vai criar conta na Anthropic; a chave fica no servidor e o custo entra no preço.
+> 2. **Contas e dados na nuvem viram obrigatórios** (login, sincronização, recuperar acesso).
+> 3. **Cobrança, termos e suporte.**
+>
+> Bônus: com a IA no servidor, a geração usa a **API de lotes da Anthropic** (metade do preço) e **não precisa do app aberto**, o que resolve de vez o problema do iPhone.
+> Hospedagem: **Hostinger** por enquanto (PHP + MySQL + cron já inclusos). Migrar para VPS só quando o volume pedir.
+
+### Fase 5: Fundação comercial (antes de cobrar) ⚪
+| # | Item | Por quê | Esforço |
+|---|---|---|---|
+| 5.1 | **Hospedagem na Hostinger com domínio próprio + HTTPS**, publicação automática pelo Git (GitHub → Hostinger) | Endereço profissional; app, servidor e sync no mesmo domínio | Baixo (já preparado: `servidor/sync.php`, Git do hPanel) |
+| 5.2 | **Contas de usuário**: login por e-mail com link mágico (sem senha), sessão no navegador | Cada cliente com seus dados, em qualquer aparelho | Médio |
+| 5.3 | **Banco de dados (MySQL na Hostinger)**: dados por usuário, sincronização automática, mesclagem por item (não só "qual versão manter") | Sem perda de dados entre iPhone/Mac | Médio-alto |
+| 5.4 | **IA pelo servidor (proxy PHP)**: a chave fica no servidor; geração via API de lotes + cron para buscar resultados; o app só envia o pedido e recebe pronto | Cliente não precisa de chave; ~50% mais barato; funciona com o app fechado | Médio-alto |
+| 5.5 | **Medição e limites de uso** por usuário (blocos/mês, correções de dissertativa, "Criar com IA") | Controlar custo de IA, base dos planos | Médio |
+| 5.6 | **Monitoramento de erros** (registro no servidor + alerta por e-mail) e **backup diário do banco** | Saber dos problemas antes do cliente; não perder dados | Baixo |
+| 5.7 | **Jurídico/LGPD**: termos de uso, política de privacidade, exclusão de conta e dados, aviso de que o material enviado é responsabilidade do usuário | Obrigatório para vender no Brasil | Baixo (texto) + revisão de advogado |
+| 5.8 | **Marca**: nome próprio, logo, ícones. Uso de "CFA®" só descritivo ("preparação para o exame CFA®") com aviso de que não há vínculo com o CFA Institute; nada de conteúdo oficial do currículo | Evitar problema de marca registrada e direitos autorais | Baixo |
+
+### Fase 6: Monetização ⚪
+| # | Item | Notas |
+|---|---|---|
+| 6.1 | **Planos**: grátis limitado (ex.: 1 prova, 5 blocos/mês) + assinatura mensal/anual com cota de blocos; pacote avulso de créditos | Custo de IA por bloco: ~US$ 0,02-0,04 com lotes (Opus) ou menos com Sonnet. Ex.: R$ 39-59/mês com 60-100 blocos dá margem confortável |
+| 6.2 | **Pagamento**: Mercado Pago ou Stripe (cartão e Pix), assinatura recorrente, webhook liberando o plano | Mercado Pago é mais simples no Brasil; Stripe se for vender fora |
+| 6.3 | **Período de teste** (7 dias) e cupom | Conversão |
+| 6.4 | **Painel do administrador**: usuários, planos, uso de IA, custo × receita por mês | Saber se o negócio fecha a conta |
+| 6.5 | **Nota fiscal** (MEI/ME + emissor automático) | Exigência legal ao vender |
+
+### Fase 7: Produto que vale a assinatura ⚪
+| # | Item | Notas |
+|---|---|---|
+| 7.1 | **Ciência do aprendizado no estado da arte**: questões também em repetição espaçada (reaprendizagem sucessiva), variações de questões para não decorar gabarito, confiança antes de responder (calibração), correção da recordação livre pela IA, parâmetros do FSRS personalizados | Os maiores ganhos reais de retenção (ver avaliação de 06/12) |
+| 7.2 | **Biblioteca de provas prontas**: modelos (CFA I/II/III, OAB, concursos comuns, ENEM, idiomas), com matérias e pesos revisados | Reduz o atrito do primeiro uso |
+| 7.3 | **Onboarding guiado** (escolher prova → primeiro bloco em 2 minutos) e conteúdo de exemplo por prova | Primeira impressão define a assinatura |
+| 7.4 | **Revisão de qualidade do conteúdo gerado**: botão "reportar erro" em card/questão, regeneração com correção | Confiança no material |
+| 7.5 | **Acessibilidade e textos** (leitores de tela, contraste, tamanhos), interface em inglês/espanhol | Mercado maior |
+| 7.6 | **Métricas de produto** (sem dados pessoais): ativação, retenção semanal, blocos estudados | Decidir o que melhorar |
+
+### Fase 8: Distribuição e escala ⚪
+| # | Item | Notas |
+|---|---|---|
+| 8.1 | **Página de vendas** (landing) com demonstração, preços e depoimentos | No mesmo domínio da Hostinger |
+| 8.2 | **Notificações push de verdade** (o servidor já vai existir) | Lembrete diário com o nº de revisões |
+| 8.3 | **App Store / Google Play** empacotando o PWA (Capacitor) | Apple fica com 15-30% das vendas dentro do app; dá para vender só pelo site |
+| 8.4 | **OCR** de PDFs escaneados pela IA (cobrado em créditos) | Muitos materiais de concurso são escaneados |
+| 8.5 | **Suporte**: e-mail/WhatsApp, central de ajuda, status do serviço | |
+| 8.6 | **Migrar para VPS** (Hostinger VPS ou similar) quando houver centenas de usuários ativos ou a hospedagem compartilhada limitar | Mais controle e desempenho; custo ~R$ 30-80/mês |
+
+### Custos mensais estimados (começo)
+| Item | Custo |
+|---|---|
+| Hostinger (plano atual) + domínio | já pago / ~R$ 40-60/ano o domínio |
+| IA (Anthropic, com lotes) | ~US$ 0,02-0,04 por bloco gerado; correção de dissertativa ~US$ 0,01 |
+| Pagamentos | Mercado Pago/Stripe: ~4-5% por transação (Pix menos) |
+| E-mail transacional (link mágico) | grátis até alguns milhares/mês (ex.: Brevo, Resend) |
+
+### Ordem recomendada
+1. **5.1 → 5.4 → 5.2 → 5.3** (hospedar, IA no servidor, contas, dados): é o que torna o app vendável.
+2. **5.5 + 6.1 + 6.2** (limites, planos, pagamento): começar a cobrar com um grupo pequeno (beta pago).
+3. **5.7/5.8** antes de abrir ao público.
+4. **Fase 7** guiada pelo uso dos primeiros clientes.
+
+### Riscos e decisões pendentes
+- **Diretriz atual "uso pessoal, sem backend"** deixa de valer quando a Fase 5 começar (decisão sua).
+- **Marca CFA®**: não usar no nome do produto; usar só de forma descritiva, com aviso.
+- **Direitos autorais**: o app não distribui material de terceiros; o usuário envia o que tem direito de usar (nos termos).
+- **Custo de IA sem controle** é o maior risco financeiro: limites (5.5) precisam estar prontos antes de cobrar.
+- **Hostinger compartilhada**: tempo máximo de execução de PHP e limites de recursos; por isso a IA vai por lotes + cron, não por conexão longa.
+
+---
+
 ## Decisões
 
 **Diretriz geral:** o app é para uso pessoal. Tudo simples: sem backend, sem contas, sem complexidade pensando em outros usuários. Ela desempata as escolhas abaixo.
@@ -209,4 +283,5 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 07/12/2026 | Diagnóstico no iPhone do usuário: chave, CORS, streaming, fallbacks e schema OK; a falha ("Load failed") é só na geração longa. Erro agora mostra tempo e caracteres recebidos; teste de geração completa em Ajustes; app se atualiza sozinho e mostra a versão. |
 | 07/12/2026 | Sincronização entre aparelhos via Hostinger (sync.php + Ajustes → Sincronização). No Mac, a geração longa funciona (o problema era o iPhone cortar a conexão). |
 | 07/12/2026 | Matéria detectada pelo conteúdo no upload e editável no bloco; blocos presos na fila ganham botão e aviso de chave ausente. |
+| 07/12/2026 | Roadmap comercial (Fases 5 a 8): hospedagem, contas, IA no servidor com lotes, cobrança, LGPD/marca, qualidade e distribuição. Só planejamento. |
 | 07/12/2026 | Hostinger simplificada: publicar pelo Git do hPanel (sem Terminal); senha da sincronização definida no primeiro uso; endereço do sync já preenchido quando o app roda na Hostinger. |
