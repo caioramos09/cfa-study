@@ -287,6 +287,29 @@ async function viewToday() {
     plan = `<p class="muted small">Faltam ${remaining} blocos. Para fechar tudo 3 semanas antes da prova: <b>${perDay} bloco(s)/dia</b>.${perDay > exam.newBlocksPerDay ? ' Considere aumentar a meta em Ajustes.' : ''}</p>`;
   }
   const hello = blocks.length === 0;
+  // Sessão de hoje: revisões vencidas (cards + questões) e os blocos novos que faltam para a meta do dia.
+  const newLeft = Math.max(0, exam.newBlocksPerDay - studiedToday);
+  const newToday = next.slice(0, newLeft);
+  const nQ = due.filter((x) => x._q).length;
+  const mins = Math.round((due.length - nQ) * 0.3 + nQ * 1.5 + newToday.reduce((a, b) => a + Math.max(10, Math.round(b.words / 120)), 0));
+  // Prontidão (estimativa): por matéria, cobertura do material × desempenho, ponderado pelo peso; ajustada pelo último simulado.
+  const perf = await topicPerf();
+  const mastery = exam.topics.map((t) => {
+    const bs = blocks.filter((b) => b.topic === t.code);
+    const cov = bs.length ? bs.filter((b) => b.studiedAt).length / bs.length : 0;
+    const sc = perf[t.code]?.score ?? (cov ? 0.6 : 0);
+    return { t, cov, m: cov * sc };
+  });
+  const W = exam.topics.reduce((a, t) => a + (t.weight || 0), 0) || 1;
+  let ready = mastery.reduce((a, x) => a + (x.t.weight || 0) * x.m, 0) / W;
+  const lastMock = mine(log).filter((l) => l.type === 'mock').sort((a, b) => b.ts - a.ts)[0];
+  const calibrated = lastMock && Date.now() - lastMock.ts < 30 * DAY;
+  if (calibrated) ready = 0.5 * ready + 0.5 * (lastMock.right / lastMock.total);
+  const anyStudied = mastery.some((x) => x.cov > 0);
+  const weak = mastery.filter((x) => x.cov > 0 && x.m < 0.7).sort((a, b) => (b.t.weight || 0) * (1 - b.m) - (a.t.weight || 0) * (1 - a.m)).slice(0, 2);
+  const pctR = Math.round(ready * 100);
+  const ring = `<svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="29" fill="none" stroke="var(--line)" stroke-width="9"/>${anyStudied ? `<circle cx="36" cy="36" r="29" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(182 * ready).toFixed(1)} 182" transform="rotate(-90 36 36)"/>` : ''}<text x="36" y="41" text-anchor="middle" font-size="16" font-weight="800" fill="currentColor">${anyStudied ? pctR + '%' : '–'}</text></svg>`;
+  const canStart = due.length || newToday.length;
   render(`
     <header class="top">
       <h1>Hoje</h1>
@@ -303,12 +326,14 @@ async function viewToday() {
         <div class="row gap"><button class="btn primary" data-act="lib">📄 Enviar material</button><button class="btn" data-act="libai">🧠 Gerar com IA</button></div>
         ${!settings.get().apiKey ? '<p class="muted small">Antes, coloque sua chave da API do Claude em Ajustes.</p>' : ''}
       </section>` : ''}
-    <section class="card">
-      <div class="row"><h2>Revisões</h2><span class="big">${due.length}</span></div>
-      <p class="muted small">Cards e questões no ponto ideal de revisão, misturando matérias.</p>
-      ${exams.length > 1 ? `<label class="check"><input type="checkbox" id="rv-all" data-change="scope" ${reviewAll ? 'checked' : ''}> Incluir todas as provas</label>` : ''}
-      <button class="btn primary" data-act="review" ${due.length ? '' : 'disabled'}>${due.length ? 'Revisar agora' : 'Nada pendente 🎉'}</button>
-    </section>
+    ${hello ? '' : `<section class="card session">
+      <div class="ready">${ring}<div><b>Prontidão</b><p class="muted small">${anyStudied ? `Estimativa: material estudado × desempenho${calibrated ? ', ajustada pelo último simulado' : '. Faça um simulado para calibrar'}.` : 'Estude o primeiro bloco para começar a medir.'}</p></div></div>
+      <div class="row"><h2>Sessão de hoje</h2><span class="big" title="revisões pendentes">${due.length}</span></div>
+      <p class="muted small">${due.length} revisão(ões)${nQ ? ` (${nQ} questão(ões))` : ''} · ${newToday.length} bloco(s) novo(s)${mins ? ` · ~${mins} min` : ''}</p>
+      ${exams.length > 1 ? `<label class="check"><input type="checkbox" id="rv-all" data-change="scope" ${reviewAll ? 'checked' : ''}> Incluir revisões de todas as provas</label>` : ''}
+      <button class="btn hi wide" data-act="review" ${canStart ? '' : 'disabled'}>${canStart ? 'Começar' : 'Tudo em dia 🎉'}</button>
+      ${weak.length ? `<p class="small" style="margin:4px 0 2px"><b>Onde você mais perde pontos</b></p>${weak.map((x) => `<div class="row small"><span>${esc(x.t.name)}</span><span class="muted">${Math.round(x.m * 100)}%</span></div><div class="bar"><i style="width:${Math.round(x.m * 100)}%;${x.m < 0.5 ? 'background:var(--bad)' : ''}"></i></div>`).join('')}` : ''}
+    </section>`}
     <section class="card">
       <div class="row"><h2>Blocos novos</h2><span class="muted">${studiedToday}/${exam.newBlocksPerDay} hoje</span></div>
       ${plan}
@@ -325,7 +350,7 @@ async function viewToday() {
     backup: exportBackup,
     pickexam: pickExam,
     scope: (el) => { settings.set({ reviewAll: el.checked }); viewToday(); },
-    review: () => go('#/review'),
+    review: () => (due.length ? go('#/review') : newToday[0] && go('#/block/' + newToday[0].id)),
     errors: () => go('#/errors'),
     open: (el) => go('#/block/' + el.dataset.id),
   });
@@ -855,9 +880,12 @@ async function viewReview() {
   const draw = () => {
     const c = deck[0];
     if (!c) {
-      render(`<header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1></header>
-        <section class="card hero"><h2>Revisão concluída 🎉</h2><p>${done} item(ns) revisados.</p>
-        <button class="btn primary" data-act="home">Voltar</button></section>`, { home: () => go('#/') });
+      nextBlocks(1).then(([nb]) => {
+        render(`<header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1></header>
+          <section class="card hero"><h2>Revisão concluída 🎉</h2><p>${done} item(ns) revisados.</p>
+          ${nb ? `<p class="small">Próximo da sessão: <b>${esc(nb.title)}</b></p><button class="btn hi" data-act="nextblock">Continuar com o bloco novo</button>` : ''}
+          <button class="btn ${nb ? '' : 'primary'}" data-act="home">Voltar</button></section>`, { home: () => go('#/'), nextblock: () => go('#/block/' + nb.id) });
+      });
       return;
     }
     if (c._q) return drawQuestion(c);

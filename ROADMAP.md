@@ -227,6 +227,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Matéria do upload | Padrão "Detectar pelo conteúdo de cada bloco" (procura o nome da matéria no título e no texto; senão, mantém a do bloco anterior). Dentro do bloco dá para trocar a matéria (atualiza cards e questões) |
 | Fila presa | Blocos "na fila" com a geração parada ganham o botão Gerar; aviso quando falta a chave da API naquele app/navegador (cada um guarda a sua) |
 | Questões na repetição espaçada | Toda questão respondida fora do pré-teste é agendada pelo FSRS. Nota: errou 1; acertou chutando 2; achando que sabia 3; com certeza 4. Questões não respondidas do bloco entram em 2 dias. Na revisão, a confiança é marcada antes de responder; errar com certeza vai para o topo da próxima sessão |
+| Sessão de hoje e prontidão | Hoje abre com um botão "Começar": revisões vencidas (cards + questões) e depois o bloco novo do dia. Prontidão = soma ponderada pelo peso de (cobertura do material da matéria × desempenho); se houver simulado nos últimos 30 dias, média 50/50 com o resultado dele. "Onde você mais perde pontos" mostra até 2 matérias abaixo de 70% |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -287,3 +288,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 07/12/2026 | Roadmap comercial (Fases 5 a 8): hospedagem, contas, IA no servidor com lotes, cobrança, LGPD/marca, qualidade e distribuição. Só planejamento. |
 | 07/12/2026 | Hostinger simplificada: publicar pelo Git do hPanel (sem Terminal); senha da sincronização definida no primeiro uso; endereço do sync já preenchido quando o app roda na Hostinger. |
 | 08/12/2026 | Execução do handoff "do zero" (evoluindo o app atual): questões na repetição espaçada com confiança antes de responder. |
+| 08/12/2026 | Tela Hoje: "Sessão de hoje" com um botão (revisões → bloco novo), prontidão estimada e calibrada pelo simulado, e onde se perdem mais pontos. |

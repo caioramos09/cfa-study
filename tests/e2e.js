@@ -236,6 +236,8 @@ function sse(text) {
   const why = await page.$$eval('.why', (e) => e.map((x) => x.textContent));
   check(why.length > 0 && why[0].includes('Matéria fraca: acerto 50%'), `Hoje mostra o motivo da sugestão (${why[0]})`);
   await page.screenshot({ path: path.join(OUT, '5-today-why.png'), fullPage: true });
+  const sess = await page.textContent('.session');
+  check(sess.includes('Prontidão') && /\d+%/.test(sess) && sess.includes('Sessão de hoje') && sess.includes('Começar') && sess.includes('Onde você mais perde pontos'), 'Hoje: sessão do dia com um botão e prontidão');
   await dueAllNow();
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('[data-act=review]');
@@ -293,6 +295,7 @@ function sse(text) {
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('h1');
   const nErr = await idb(async (all) => { const ex = (await all('exams'))[0]; return (await all('questions')).filter((q) => q.examId === ex.id && q.inErrorLog).length; });
+  check((await page.textContent('.session')).includes('ajustada pelo último simulado'), 'prontidão calibrada pelo simulado');
   check(!!(await page.$('[data-act=errors]')) === nErr > 0 && (nErr === 0 || (await page.textContent('[data-act=errors]')).length > 0), `caderno de erros coerente com o banco (${nErr} questões)`);
 
   const cfaBody = apiBodies.find((x) => x.body.output_config?.format?.schema?.properties?.cards && x.body.messages[0].content.includes('<source>'));
@@ -315,7 +318,7 @@ function sse(text) {
   await page.fill('#ex-style', 'Banca FGV <script>x</script>');
   await page.screenshot({ path: path.join(OUT, '9-exam-form.png'), fullPage: true });
   await page.click('[data-act=save]');
-  await page.waitForSelector('[data-act=review]');
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Hoje');
   check((await page.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'OAB 1ª fase', 'nova prova vira a ativa');
   const oab = (await idb(async (all) => all('exams'))).find((e) => e.name === 'OAB 1ª fase');
   check(oab.topics.length === 2 && oab.topics[1].code === 'DP' && oab.topics[1].weight === 40 && oab.options === 4 && oab.secsPerQ === 180, 'matérias e formato salvos (código gerado: DP)');
@@ -369,7 +372,7 @@ function sse(text) {
   check(specBody.body.system.includes('table of contents of a book'), 'Criar com IA aceita sumário de livro');
   await page.fill('#ex-name', 'TRF Analista (revisado)');
   await page.click('[data-act=save]');
-  await page.waitForSelector('[data-act=review]');
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Hoje');
   await upload('ADM');
   const tfOpts = await studyFirst('11-tf');
   check(tfOpts.join('|') === 'Certo|Errado', 'certo/errado: opções sem letras');
@@ -383,7 +386,7 @@ function sse(text) {
   await page.click('[data-t=III]');
   check((await page.inputValue('#ex-fmt')) === 'essay', 'modelo CFA Level III usa dissertativas');
   await page.click('[data-act=save]');
-  await page.waitForSelector('[data-act=review]');
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Hoje');
   await upload('AA');
   await studyFirst('11b-essay', async () => {
     check((await page.$$('textarea[data-essay]')).length === 1, 'dissertativa aparece no quiz');

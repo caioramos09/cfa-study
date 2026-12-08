@@ -146,3 +146,6 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 .conf { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 10px; }
 .conf button { font: inherit; font-size: .85rem; padding: 9px 4px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
 .conf button.on { background: #e4ff4f; border-color: #b8d12c; color: #121614; font-weight: 700; }
+.ready { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.ready p { margin: 2px 0 0; }
+.btn.hi { background: #e4ff4f; border-color: #c9e33a; color: #121614; font-weight: 700; }
