@@ -193,14 +193,17 @@ async function saveGenerated(block, data) {
 }
 
 // ---------- Consultas comuns ----------
+// Itens para revisar agora: cards e questões vencidos (questões marcadas com _q).
 async function dueCards(allExams = settings.get().reviewAll) {
   const now = Date.now();
-  return (await db.all('cards')).filter((c) => c.active && c.due <= now && (allExams || c.examId === exam.id));
+  const ok = (x) => x.active && x.due <= now && (allExams || x.examId === exam.id);
+  const [cards, qs] = await Promise.all([db.all('cards'), db.all('questions')]);
+  return [...cards.filter(ok), ...qs.filter((q) => !q.essay && ok(q)).map((q) => ({ ...q, _q: true }))];
 }
 
 async function streak() {
   const log = await db.all('log');
-  const days = new Set(log.filter((l) => l.type === 'review' || l.type === 'study').map((l) => dayKey(l.ts)));
+  const days = new Set(log.filter((l) => l.type === 'review' || l.type === 'study' || (l.type === 'question' && !l.pretest)).map((l) => dayKey(l.ts)));
   let n = 0;
   let d = new Date();
   if (!days.has(dayKey(d))) d = new Date(Date.now() - DAY);
@@ -302,7 +305,7 @@ async function viewToday() {
       </section>` : ''}
     <section class="card">
       <div class="row"><h2>Revisões</h2><span class="big">${due.length}</span></div>
-      <p class="muted small">Cards no ponto ideal de revisão, misturando matérias.</p>
+      <p class="muted small">Cards e questões no ponto ideal de revisão, misturando matérias.</p>
       ${exams.length > 1 ? `<label class="check"><input type="checkbox" id="rv-all" data-change="scope" ${reviewAll ? 'checked' : ''}> Incluir todas as provas</label>` : ''}
       <button class="btn primary" data-act="review" ${due.length ? '' : 'disabled'}>${due.length ? 'Revisar agora' : 'Nada pendente 🎉'}</button>
     </section>
@@ -775,16 +778,29 @@ async function finishBlock(b, cards) {
     await db.put('blocks', b);
     // Cards entram na revisão: primeira aparição no dia seguinte.
     await db.putMany('cards', cards.filter((c) => !c.active).map((c) => ({ ...c, active: true, due: now + DAY * 0.8 })));
+    // Questões ainda não agendadas entram na revisão em 2 dias (as do quiz já foram agendadas pela resposta).
+    const qs = await db.byIndex('questions', 'blockId', b.id);
+    await db.putMany('questions', qs.filter((q) => !q.active && !q.essay).map((q) => ({ ...q, ...newState(), active: true, due: now + DAY * 2 })));
     await db.put('log', { type: 'study', ts: now, examId: b.examId, blockId: b.id, topic: b.topic, minutes: Math.max(10, Math.round(b.words / 120)) });
   }
 }
 
-async function recordAnswer(q, correct, pretest = false) {
+// Questões também entram na repetição espaçada (reaprendizagem sucessiva). A nota vem do acerto e da confiança:
+// errou → 1 (volta logo); acertou chutando → 2; achando que sabia → 3; com certeza → 4.
+const CONF = [['chute', 'Chute'], ['acho', 'Acho que sei'], ['certeza', 'Certeza']];
+const qGrade = (correct, conf) => (!correct ? 1 : conf === 'chute' ? 2 : conf === 'certeza' ? 4 : 3);
+
+async function recordAnswer(q, correct, pretest = false, conf = '') {
+  const now = Date.now();
   q.attempts = (q.attempts || 0) + 1;
   if (!correct) { q.wrong = (q.wrong || 0) + 1; if (!pretest && !q.essay) q.inErrorLog = true; } else if (q.inErrorLog) q.inErrorLog = false;
-  q.lastAt = Date.now();
+  q.lastAt = now;
+  if (!pretest && !q.essay) {
+    Object.assign(q, schedule(q.state ? q : { ...q, ...newState() }, qGrade(correct, conf), now), { active: true });
+    q.overconf = !correct && conf === 'certeza'; // errar com certeza: prioridade na próxima sessão
+  }
   await db.put('questions', q);
-  await db.put('log', { type: 'question', ts: Date.now(), examId: q.examId, qid: q.id, topic: q.topic, correct, pretest });
+  await db.put('log', { type: 'question', ts: now, examId: q.examId, qid: q.id, topic: q.topic, correct, pretest, conf });
 }
 
 // ---------- REVISÃO (FSRS) ----------
@@ -792,6 +808,7 @@ async function viewReview() {
   setNav('today');
   // Intercala matérias: embaralha e evita dois cards seguidos do mesmo bloco quando possível.
   let deck = shuffle(await dueCards()).slice(0, 200);
+  deck.sort((a, b) => (b.overconf ? 1 : 0) - (a.overconf ? 1 : 0)); // erros com certeza primeiro
   for (let i = 1; i < deck.length; i++) {
     if (deck[i].blockId === deck[i - 1].blockId) {
       const j = deck.findIndex((c, k) => k > i && c.blockId !== deck[i - 1].blockId);
@@ -801,14 +818,49 @@ async function viewReview() {
   let shown = false;
   let done = 0;
   let t0 = Date.now();
+  let conf = '';
+  let picked;
+  const drawQuestion = (q) => {
+    const answered = picked !== undefined;
+    render(`
+      <header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1><span class="chip">${deck.length} restantes</span></header>
+      <section class="card q">
+        <p class="muted small">${esc(topicName(examsById[q.examId], q.topic))} · questão${q.overconf ? ' · você errou com certeza da última vez' : ''}</p>
+        ${vignetteHtml(q, true)}
+        <p class="stem">${nl(q.stem)}</p>
+        ${answered ? '' : `<p class="muted small">Antes de responder: quão seguro você está?</p>
+          <div class="conf">${CONF.map(([v, l]) => `<button class="${conf === v ? 'on' : ''}" data-act="conf" data-c="${v}">${l}</button>`).join('')}</div>`}
+        ${q.options.map((o, j) => {
+          const cls = answered ? (j === q.correct ? 'right' : j === picked ? 'wrong' : '') : '';
+          return `<button class="opt ${cls}" data-act="qans" data-j="${j}" ${answered || !conf ? 'disabled' : ''}>${optLabel(q, j)}${esc(o)}</button>`;
+        }).join('')}
+        ${answered ? `<div class="expl">${picked === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>` : ''}
+      </section>
+      ${answered ? '<button class="btn primary wide" data-act="qnext">Continuar</button>' : ''}
+    `, {
+      home: () => go('#/'),
+      conf: (el) => { conf = el.dataset.c; drawQuestion(q); },
+      qans: async (el) => {
+        picked = +el.dataset.j;
+        const stored = await db.get('questions', q.id);
+        if (stored) {
+          await recordAnswer(stored, picked === q.correct, false, conf);
+          if (stored.due - Date.now() < 20 * 60000) deck.push({ ...stored, _q: true }); // errou: volta nesta sessão
+        }
+        drawQuestion(q);
+      },
+      qnext: () => { deck.shift(); done++; conf = ''; picked = undefined; t0 = Date.now(); draw(); },
+    });
+  };
   const draw = () => {
     const c = deck[0];
     if (!c) {
       render(`<header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1></header>
-        <section class="card hero"><h2>Revisão concluída 🎉</h2><p>${done} card(s) revisados.</p>
+        <section class="card hero"><h2>Revisão concluída 🎉</h2><p>${done} item(ns) revisados.</p>
         <button class="btn primary" data-act="home">Voltar</button></section>`, { home: () => go('#/') });
       return;
     }
+    if (c._q) return drawQuestion(c);
     const front = c.type === 'cloze' ? esc(c.front).replace(/_{3,}/g, '<span class="cloze">[ … ]</span>') : nl(c.front);
     render(`
       <header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1><span class="chip">${deck.length} restantes</span></header>

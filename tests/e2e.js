@@ -247,6 +247,29 @@ function sse(text) {
   await page.screenshot({ path: path.join(OUT, '6-review.png') });
   for (let i = 0; i < 10; i++) { if (!(await page.locator('[data-act=grade][data-g="3"]').count())) break; await page.locator('[data-act=grade][data-g="3"]').click(); await page.waitForSelector('.grade', { state: 'detached' }); if (await page.locator('.flash').count()) await page.locator('.flash').click(); }
   console.log('review end:', (await page.textContent('main')).replace(/\s+/g, ' ').trim().slice(0, 80));
+  // Questões na repetição espaçada, com confiança antes de responder
+  const qsr = await idb(async (all) => (await all('questions')).filter((q) => q.active && !q.essay).length);
+  check(qsr >= 3, `questões do bloco estudado entram na repetição espaçada (${qsr})`);
+  const qDue = await idb(async (all, put) => { const q = (await all('questions')).find((x) => x.active && !x.essay && x.options.length === 3); await put('questions', [{ ...q, due: Date.now() - 1000 }]); return q.id; });
+  await page.goto('http://localhost:8765/#/');
+  await page.waitForSelector('[data-act=review]');
+  await page.click('[data-act=review]');
+  await page.waitForSelector('.conf');
+  check(await page.locator('[data-act=qans]').first().isDisabled(), 'revisão de questão: alternativas travadas até marcar a confiança');
+  await page.click('[data-act=conf][data-c=certeza]');
+  const qObj = await idb(async (all, put, id) => (await all('questions')).find((x) => x.id === id), qDue);
+  await page.locator('[data-act=qans]').nth((qObj.correct + 1) % 3).click(); // erra de propósito
+  await page.waitForSelector('[data-act=qnext]');
+  const qAfter = await idb(async (all, put, id) => (await all('questions')).find((x) => x.id === id), qDue);
+  check(qAfter.overconf === true && qAfter.due - Date.now() < 20 * 60000, 'errar com certeza: questão marcada e volta logo');
+  await page.screenshot({ path: path.join(OUT, '6b-review-question.png'), fullPage: true });
+  await page.click('[data-act=qnext]');
+  await page.waitForSelector('.conf'); // errou: reaparece nesta sessão
+  await page.click('[data-act=conf][data-c=acho]');
+  await page.locator('[data-act=qans]').nth(qObj.correct).click();
+  await page.click('[data-act=qnext]');
+  await page.waitForSelector('.hero');
+  check((await page.textContent('.hero')).includes('item(ns) revisados'), 'sessão termina depois de acertar');
 
   await page.click('#nav a[data-tab=mock]');
   await page.waitForSelector('#mk-n');
