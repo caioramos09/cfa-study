@@ -1050,8 +1050,27 @@ function runQuiz(qs, { title, timed, secs: perQ = exam.secsPerQ, mock, onEnd }) 
 // ---------- PROGRESSO ----------
 async function viewProgress() {
   setNav('progress');
-  const [blocks, cards, log, st] = await Promise.all([db.all('blocks').then(mine), db.all('cards').then(mine), db.all('log').then(mine), streak()]);
+  const [blocks, cards, log, st, questions] = await Promise.all([db.all('blocks').then(mine), db.all('cards').then(mine), db.all('log').then(mine), streak(), db.all('questions').then(mine)]);
   const now = Date.now();
+  // Mapa de domínio: um quadrado por bloco. Domínio = média da retenção (cards e questões já revisados) e do acerto nas questões.
+  const qBlock = Object.fromEntries(questions.map((q) => [q.id, q.blockId]));
+  const blockMastery = (b) => {
+    if (!b.studiedAt) return null;
+    const items = [...cards, ...questions].filter((x) => x.blockId === b.id && x.active && x.state && x.state !== 'new');
+    const ret = items.length ? items.reduce((a, x) => a + retrievability(x, now), 0) / items.length : null;
+    const ql = log.filter((l) => l.type === 'question' && !l.pretest && qBlock[l.qid] === b.id);
+    const acc = ql.length ? ql.filter((l) => l.correct).length / ql.length : null;
+    const known = [ret, acc].filter((x) => x !== null);
+    return known.length ? known.reduce((a, x) => a + x, 0) / known.length : 0.8;
+  };
+  const tone = (m) => (m === null ? 'dm-none' : m >= 0.9 ? 'dm-top' : m >= 0.7 ? 'dm-mid' : 'dm-low');
+  const tipOf = (b, m) => `${b.title} · ${m === null ? 'não estudado' : `domínio ${Math.round(m * 100)}%`}`;
+  const mapHtml = exam.topics.map((t) => {
+    const bs = blocks.filter((b) => b.topic === t.code).sort((a, b) => a.createdAt - b.createdAt || a.order - b.order);
+    if (!bs.length) return '';
+    return `<div class="dm"><div class="row"><b class="small">${esc(t.name)}</b><span class="muted small">peso ${t.weight}%</span></div>
+      <div class="dmgrid">${bs.map((b) => { const m = blockMastery(b); return `<button class="sq ${tone(m)}" data-act="open" data-id="${esc(b.id)}" title="${esc(tipOf(b, m))}" aria-label="${esc(tipOf(b, m))}"></button>`; }).join('')}</div></div>`;
+  }).join('');
   const minutes = log.filter((l) => l.type === 'study').reduce((a, l) => a + (l.minutes || 0), 0)
     + Math.round(log.filter((l) => l.type === 'review').reduce((a, l) => a + Math.min(l.ms || 0, 120000), 0) / 60000);
   const qlog = log.filter((l) => l.type === 'question' && !l.pretest);
@@ -1077,6 +1096,9 @@ async function viewProgress() {
       <div><b>${Math.round(minutes / 60 * 10) / 10} h</b><span>estudadas</span></div>
       <div><b>${st}</b><span>dias seguidos</span></div>
     </section>
+    ${mapHtml ? `<section class="card"><h3>Mapa de domínio</h3>
+      <p class="muted small">Cada quadrado é um bloco. <span class="lg dm-top"></span> domina <span class="lg dm-mid"></span> em progresso <span class="lg dm-low"></span> esquecendo <span class="lg dm-none"></span> não estudado. Toque para abrir.</p>
+      ${mapHtml}</section>` : ''}
     <section class="card"><h3>Atividade: 14 dias</h3><div class="spark">${last14.map((v) => `<i style="height:${Math.max(4, 100 * v / max)}%" title="${v}"></i>`).join('')}</div></section>
     <section class="card"><h3>Por matéria</h3>
       <p class="muted small">Peso na prova · cobertura · retenção estimada (FSRS) · acerto em questões</p>
@@ -1086,7 +1108,7 @@ async function viewProgress() {
         <div class="row muted small"><span>${r.studied}/${r.total} blocos</span><span>Retenção ${pct(r.ret)}</span><span>Acerto ${pct(r.acc)}</span></div>
       </div>`).join('')}
     </section>
-  `);
+  `, { open: (el) => go('#/block/' + el.dataset.id) });
 }
 
 // ---------- AJUSTES ----------

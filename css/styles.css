@@ -149,3 +149,8 @@ code { font: 0.92rem/1.4 ui-monospace, Menlo, monospace; background: var(--bg); 
 .ready { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .ready p { margin: 2px 0 0; }
 .btn.hi { background: #e4ff4f; border-color: #c9e33a; color: #121614; font-weight: 700; }
+.dm { padding: 8px 0; border-top: 1px solid var(--line); } .dm:first-of-type { border-top: 0; }
+.dmgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 4px; margin-top: 6px; }
+.sq { aspect-ratio: 1; border-radius: 5px; border: 0; padding: 0; cursor: pointer; min-height: 26px; }
+.dm-top { background: #2fbf71; } .dm-mid { background: #a3dcbc; } .dm-low { background: #ff6b4a; } .dm-none { background: var(--line); }
+.lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 2px 0 6px; vertical-align: -1px; }

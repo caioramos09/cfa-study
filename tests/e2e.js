@@ -292,6 +292,13 @@ function sse(text) {
   await page.click('#nav a[data-tab=progress]');
   await page.waitForSelector('.stats');
   await page.screenshot({ path: path.join(OUT, '8-progress.png'), fullPage: true });
+  const sqs = await page.$$eval('.dmgrid .sq', (e) => e.map((x) => x.className));
+  check(sqs.length >= 4 && sqs.some((c) => /dm-(top|mid|low)/.test(c)) && sqs.some((c) => c.includes('dm-none')), `mapa de domínio: um quadrado por bloco (${sqs.length})`);
+  await page.click('.dmgrid .sq.dm-none');
+  await page.waitForSelector('.steps, .topicpick');
+  check((await page.evaluate(() => location.hash)).startsWith('#/block/'), 'quadrado do mapa abre o bloco');
+  await page.click('#nav a[data-tab=progress]');
+  await page.waitForSelector('.stats');
   await page.goto('http://localhost:8765/#/');
   await page.waitForSelector('h1');
   const nErr = await idb(async (all) => { const ex = (await all('exams'))[0]; return (await all('questions')).filter((q) => q.examId === ex.id && q.inErrorLog).length; });
