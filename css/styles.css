@@ -168,3 +168,5 @@ h2 { font-weight: 800; letter-spacing: -.01em; }
 #nav a.on { color: var(--accent); }
 .why { color: var(--accent); }
 mark { background: linear-gradient(transparent 55%, var(--hl) 55%); color: inherit; }
+.srcchip { display: inline-block; font-size: .75rem; background: color-mix(in srgb, var(--hl) 45%, var(--card)); color: var(--ink); border-radius: 6px; padding: 2px 7px; margin: 8px 0 0; }
+.report { margin-top: 8px; font-size: .85rem; } .report summary { color: var(--muted); cursor: pointer; } .report textarea { margin-top: 6px; }

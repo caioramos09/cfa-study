@@ -32,6 +32,8 @@ function answerFor(body) {
   const sc = body.output_config?.format?.schema;
   if (!sc) return 'OK';
   if (sc.properties.ok) return JSON.stringify({ ok: true });
+  if (sc.properties.verdict && sc.properties.stem) { const n = +((body.system.match(/keep exactly (\d) options/) || [])[1] || 3); return JSON.stringify({ verdict: 'corrected', reason: 'O gabarito estava errado.', stem: 'Questão corrigida pela IA', options: Array.from({ length: n }, (_, k) => 'Opção ' + k), correct: 0, explanation: 'Explicação corrigida.' }); }
+  if (sc.properties.verdict) return JSON.stringify({ verdict: 'correct_as_is', reason: 'O card está certo.', front: 'x', back: 'y' });
   if (sc.properties.got) return JSON.stringify({ got: ['PV cai quando a taxa sobe'], missed: ['A fórmula PV = FV/(1+r)^N'], errors: ['<b>taxa</b> anual e periódica são iguais'], feedback: 'Revise a fórmula.' });
   if (sc.properties.topics) return JSON.stringify(spec);
   if (sc.properties.blocks) return JSON.stringify({ blocks: [1, 2, 3].map((i) => ({ title: `Parte ${i}`, scope: i === 1 ? 'Elementos do crime: fato típico, ilicitude e culpabilidade.' : `Escopo ${i}.` })) });
@@ -273,6 +275,15 @@ function sse(text) {
   const qAfter = await idb(async (all, put, id) => (await all('questions')).find((x) => x.id === id), qDue);
   check(qAfter.overconf === true && qAfter.due - Date.now() < 20 * 60000, 'errar com certeza: questão marcada e volta logo');
   await page.screenshot({ path: path.join(OUT, '6b-review-question.png'), fullPage: true });
+  check((await page.textContent('.srcchip')).includes('fonte:') && (await page.textContent('.srcchip')).includes('p.'), 'questão mostra a fonte (material e páginas)');
+  await page.click('.report summary');
+  await page.fill('.rp-note', 'gabarito parece errado');
+  await page.click('[data-act=fix]');
+  await page.waitForFunction(() => document.getElementById('toast').textContent.includes('Corrigido'));
+  const fixed = await idb(async (all, put, id) => (await all('questions')).find((x) => x.id === id), qDue);
+  check(fixed.stem === 'Questão corrigida pela IA' && fixed.options.length === 3 && fixed.fixedAt && fixed.state === qAfter.state, 'reportar erro: a IA corrige a questão e o histórico de revisão é mantido');
+  const fxBody = apiBodies.filter((x) => x.body.output_config?.format?.schema?.properties?.verdict).pop();
+  check(fxBody.body.messages[0].content.includes('gabarito parece errado') && fxBody.body.messages[0].content.includes('<source>'), 'correção usa o material de origem e a observação');
   await page.click('[data-act=qnext]');
   await page.waitForSelector('.conf'); // errou: reaparece nesta sessão
   await page.click('[data-act=conf][data-c=acho]');

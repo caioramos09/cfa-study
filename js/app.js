@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings, changes } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -636,7 +636,7 @@ async function viewBlock(id) {
         if (a !== undefined) cls = j === q.correct ? 'right' : (j === a ? 'wrong' : '');
         return `<button class="opt ${cls}" data-act="ans" data-q="${q.id}" data-j="${j}" ${a !== undefined ? 'disabled' : ''}>${optLabel(q, j)}${esc(o)}</button>`;
       }).join('')}
-      ${a !== undefined ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>` : ''}
+      ${a !== undefined ? `<div class="expl">${a === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>${srcChip(b)}${reportBox('question', q.id)}` : ''}
     </section>`;
   };
 
@@ -678,6 +678,7 @@ async function viewBlock(id) {
       back: () => history.back(),
       settopic: (el) => setBlockTopic(b, el.value),
       home: () => go('#/'),
+      fix: (el) => fixFlow(el, (it) => { const q = [...pre, ...post].find((x) => x.id === it.id); if (q) Object.assign(q, it); draw(); }),
       ans: async (el) => {
         const q = [...pre, ...post].find((x) => x.id === el.dataset.q);
         answers[q.id] = +el.dataset.j;
@@ -724,6 +725,33 @@ async function viewBlock(id) {
     });
   };
   draw();
+}
+
+// Fonte de cada card/questão (material e páginas do bloco de origem) e "reportar erro" (a IA corrige o item).
+const srcText = (b) => (!b ? '' : b.kind === 'ai' ? `${b.docName} · sem material` : `${b.docName} · ${b.kind === 'slides' ? 'slides' : 'p.'} ${b.pageFrom}–${b.pageTo}`);
+const srcChip = (b) => (b ? `<span class="srcchip">fonte: ${esc(srcText(b))}</span>` : '');
+const reportBox = (kind, id) => `<details class="report"><summary>Reportar erro</summary>
+  <textarea class="rp-note" rows="2" placeholder="O que está errado? (opcional)"></textarea>
+  <button class="btn small" data-act="fix" data-kind="${kind}" data-id="${esc(id)}">Corrigir com IA</button></details>`;
+// Corrige e salva; mantém o histórico de revisão (FSRS) do item. onDone recebe o item atualizado.
+async function fixFlow(el, onDone) {
+  const kind = el.dataset.kind;
+  const store = kind === 'question' ? 'questions' : 'cards';
+  const item = await db.get(store, el.dataset.id);
+  if (!item) return toast('Item não encontrado.');
+  const block = await db.get('blocks', item.blockId);
+  const note = el.closest('.report')?.querySelector('.rp-note')?.value.trim() || '';
+  el.disabled = true; el.textContent = 'Corrigindo…';
+  try {
+    const r = await fixItem(kind, item, note, block, examsById[item.examId] || exam);
+    if (r.verdict === 'corrected') {
+      Object.assign(item, kind === 'question' ? { stem: r.stem, options: r.options, correct: r.correct, explanation: r.explanation } : { front: r.front, back: r.back }, { fixedAt: Date.now() });
+      await db.put(store, item);
+      toast('Corrigido: ' + r.reason, 6000);
+    } else toast('Está correto: ' + r.reason, 6000);
+    await db.put('log', { type: 'report', ts: Date.now(), examId: item.examId, kind, id: item.id, verdict: r.verdict });
+    onDone(item);
+  } catch (e) { toast(e.message, 5000); el.disabled = false; el.textContent = 'Corrigir com IA'; }
 }
 
 // Cards e questões do bloco: adicionar, editar e excluir (inclusive os gerados pela IA).
@@ -852,6 +880,7 @@ async function viewReview() {
       if (j > 0) [deck[i], deck[j]] = [deck[j], deck[i]];
     }
   }
+  const blockOf = Object.fromEntries((await db.all('blocks')).map((b) => [b.id, b]));
   let shown = false;
   let done = 0;
   let t0 = Date.now();
@@ -871,12 +900,13 @@ async function viewReview() {
           const cls = answered ? (j === q.correct ? 'right' : j === picked ? 'wrong' : '') : '';
           return `<button class="opt ${cls}" data-act="qans" data-j="${j}" ${answered || !conf ? 'disabled' : ''}>${optLabel(q, j)}${esc(o)}</button>`;
         }).join('')}
-        ${answered ? `<div class="expl">${picked === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>` : ''}
+        ${answered ? `<div class="expl">${picked === q.correct ? '✅ Correto.' : `❌ Resposta: ${ansName(q)}.`}<br>${nl(q.explanation)}</div>${srcChip(blockOf[q.blockId])}${reportBox('question', q.id)}` : ''}
       </section>
       ${answered ? '<button class="btn primary wide" data-act="qnext">Continuar</button>' : ''}
     `, {
       home: () => go('#/'),
       conf: (el) => { conf = el.dataset.c; drawQuestion(q); },
+      fix: (el) => fixFlow(el, (it) => { Object.assign(q, it); drawQuestion(q); }),
       qans: async (el) => {
         picked = +el.dataset.j;
         const stored = await db.get('questions', q.id);
@@ -907,14 +937,16 @@ async function viewReview() {
       <section class="card flash" data-act="flip">
         <p class="muted small">${esc(topicName(examsById[c.examId], c.topic))}${c.type === 'formula' ? ' · fórmula' : ''}</p>
         <div class="front">${front}</div>
-        ${shown ? `<hr><div class="back">${nl(c.back)}</div>` : '<p class="muted small tap">Pense na resposta e toque para ver</p>'}
+        ${shown ? `<hr><div class="back">${nl(c.back)}</div>${srcChip(blockOf[c.blockId])}` : '<p class="muted small tap">Pense na resposta e toque para ver</p>'}
       </section>
+      ${shown ? reportBox('card', c.id) : ''}
       ${shown ? `<div class="grade">
         ${[[1, 'Errei'], [2, 'Difícil'], [3, 'Bom'], [4, 'Fácil']].map(([g, l]) => `<button class="g g${g}" data-act="grade" data-g="${g}">${l}<small>${previewLabel(c, g)}</small></button>`).join('')}
       </div>` : ''}
     `, {
       home: () => go('#/'),
-      flip: () => { if (!shown) { shown = true; draw(); } },
+      flip: (el, e) => { if (!shown && !e.target.closest('.report')) { shown = true; draw(); } },
+      fix: (el) => fixFlow(el, (it) => { Object.assign(c, it); draw(); }),
       grade: async (el) => {
         const g = +el.dataset.g;
         const now = Date.now();

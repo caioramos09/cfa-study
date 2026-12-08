@@ -232,6 +232,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Correção da recordação livre | Botão "Corrigir com IA" no passo de recordação: a IA compara com o essencial e os conceitos-chave do bloco e devolve o que lembrou, o que faltou e os erros (effort low, ~1 centavo). O resultado fica no histórico (tipo recall) |
 | Identidade visual | Do handoff "do zero": verde-lousa #0f3d2e (dominante), marca-texto #e4ff4f (ação principal), coral #ff6b4a (erro), fonte Schibsted Grotesk embutida em `vendor/fonts` (funciona offline) |
 | Decisões do handoff tomadas sem consulta (pedido do usuário) | Evoluir o app atual (não reescrever); CFA como prova âncora; nome "Estudos" por enquanto. Pendentes por dependerem da Hostinger: contas, IA no servidor (lotes) e pagamento |
+| Fonte e reportar erro | Cards e questões mostram a fonte (material e páginas do bloco). "Reportar erro" (com observação opcional) manda o item e o texto do bloco para a IA, que corrige ou confirma; a correção substitui o conteúdo e mantém o histórico FSRS |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -296,3 +297,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 08/12/2026 | Progresso: mapa de domínio (um quadrado por bloco, colorido pelo domínio; toque abre o bloco). |
 | 08/12/2026 | Recordação livre corrigida pela IA (lembrou, faltou, erros). |
 | 08/12/2026 | Nova identidade visual (verde-lousa, marca-texto, Schibsted Grotesk offline). |
+| 08/12/2026 | Fonte em cada card e questão; "reportar erro" com correção pela IA. |

@@ -292,6 +292,26 @@ export async function gradeRecall(lesson, answer, exam) {
   return JSON.parse(text);
 }
 
+// "Reportar erro": revisa um card ou questão contra o material de origem e devolve a versão corrigida (ou confirma que está certo).
+export async function fixItem(kind, item, note, block, exam) {
+  const isQ = kind === 'question';
+  const n = isQ ? item.options.length : 0;
+  const schema = isQ
+    ? { type: 'object', additionalProperties: false, required: ['verdict', 'reason', 'stem', 'options', 'correct', 'explanation'], properties: { verdict: { type: 'string', enum: ['corrected', 'correct_as_is'] }, reason: { type: 'string' }, stem: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, correct: { type: 'integer' }, explanation: { type: 'string' } } }
+    : { type: 'object', additionalProperties: false, required: ['verdict', 'reason', 'front', 'back'], properties: { verdict: { type: 'string', enum: ['corrected', 'correct_as_is'] }, reason: { type: 'string' }, front: { type: 'string' }, back: { type: 'string' } } };
+  const shown = isQ ? { stem: item.stem, options: item.options, correct: item.correct, explanation: item.explanation } : { front: item.front, back: item.back };
+  const source = block?.kind === 'ai' ? `No source document; scope of the unit: ${block.text}` : `<source>\n${String(block?.text || '').slice(0, 12000)}\n</source>`;
+  const { text } = await call({
+    max_tokens: 4000,
+    system: `You review one study ${isQ ? 'question' : 'flashcard'} for the exam "${exam.name}" against its source. If it has a problem (wrong answer key, factual error, ambiguous or unclear wording, answer not supported by the source), return a corrected version with verdict "corrected". If it is right, return verdict "correct_as_is" and repeat it unchanged. Keep the language and format${isQ ? `; keep exactly ${n} options without letter prefixes and "correct" as the 0-based index` : ''}. "reason": one short sentence for the learner explaining what was wrong or why it is right. ${langInstruction(exam)}`,
+    messages: [{ role: 'user', content: `${source}\n\n<item>\n${JSON.stringify(shown)}\n</item>\n\nLearner's note: ${note || '(none)'}` }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+  });
+  const r = JSON.parse(text);
+  if (isQ && (!Array.isArray(r.options) || r.options.length !== n || !(r.correct >= 0 && r.correct < n))) throw new Error('A correção veio em formato inválido. Tente de novo.');
+  return r;
+}
+
 // "Criar com IA": a partir do edital/ementa colado, sugere nome, matérias, pesos e formato. O usuário revisa antes de salvar.
 const SPEC_SCHEMA = {
   type: 'object', additionalProperties: false,
