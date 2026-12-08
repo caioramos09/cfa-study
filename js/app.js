@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings, changes } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -654,7 +654,7 @@ async function viewBlock(id) {
         <p>${esc(L.recall_prompt || 'Explique com suas palavras o que acabou de estudar.')}</p>
         <textarea id="recall" rows="7" placeholder="Escreva (ou dite) tudo o que lembrar, sem consultar."></textarea>
         <p class="muted small">Puxar da memória fixa muito mais do que reler. Depois compare com o resumo.</p>
-        <button class="btn" data-act="compare">Comparar com o essencial</button>
+        <div class="row gap"><button class="btn" data-act="recallai">Corrigir com IA</button><button class="btn" data-act="compare">Comparar com o essencial</button></div>
         <div id="cmp"></div></section>`;
       nextLabel = post.length ? 'Ir para o quiz' : 'Concluir bloco';
     }
@@ -697,6 +697,18 @@ async function viewBlock(id) {
         draw();
       },
       showmodel: (el) => { answers[el.dataset.q] = { ...answers[el.dataset.q], self: true }; draw(); },
+      recallai: async (el) => {
+        const text = document.getElementById('recall').value.trim();
+        if (text.length < 15) return toast('Escreva o que lembrar antes de corrigir.');
+        el.disabled = true; el.textContent = 'Corrigindo…';
+        try {
+          const r = await gradeRecall(L, text, examsById[b.examId] || exam);
+          const list = (title, arr, cls) => (arr?.length ? `<p class="small"><b>${title}</b></p><ul class="small ${cls}">${arr.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+          document.getElementById('cmp').innerHTML = `<div class="expl recall-res">${list('✅ Lembrou', r.got, '')}${list('⚠️ Faltou', r.missed, '')}${list('❌ Erros', r.errors, '')}<p class="small">${esc(r.feedback)}</p></div>`;
+          await db.put('log', { type: 'recall', ts: Date.now(), examId: b.examId, blockId: b.id, got: r.got?.length || 0, missed: r.missed?.length || 0, errors: r.errors?.length || 0 });
+        } catch (e) { toast(e.message, 5000); }
+        el.disabled = false; el.textContent = 'Corrigir com IA';
+      },
       compare: () => {
         document.getElementById('cmp').innerHTML = `<h3>Essencial</h3><ul>${(L.summary || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
           <p class="muted small">O que você não lembrou é exatamente o que mais precisa revisar.</p>`;

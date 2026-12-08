@@ -270,6 +270,28 @@ export async function gradeEssay(q, answer, exam) {
   return { rows, score: rows.reduce((a, r) => a + r.awarded, 0), max: rows.reduce((a, r) => a + r.max, 0), feedback: res.feedback || '' };
 }
 
+// Correção da recordação livre: compara o que o aluno lembrou com os pontos essenciais do bloco.
+const RECALL_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['got', 'missed', 'errors', 'feedback'],
+  properties: {
+    got: { type: 'array', items: { type: 'string' } },
+    missed: { type: 'array', items: { type: 'string' } },
+    errors: { type: 'array', items: { type: 'string' } },
+    feedback: { type: 'string' },
+  },
+};
+
+export async function gradeRecall(lesson, answer, exam) {
+  const points = [...(lesson.summary || []), ...(lesson.key_concepts || []).map((k) => `${k.term}: ${k.explanation}`)].map((x) => `- ${x}`).join('\n');
+  const { text } = await call({
+    max_tokens: 3000,
+    system: `You compare a learner's free recall with the key points of a study unit. "got": the key points the learner recalled correctly (paraphrase is fine). "missed": the important key points they left out, most important first. "errors": factual mistakes in what they wrote (empty if none). One short line per item. "feedback": one or two specific, encouraging sentences on what to review next. ${langInstruction(exam)}`,
+    messages: [{ role: 'user', content: `<key_points>\n${points}\n</key_points>\n<recall>\n${answer}\n</recall>` }],
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: RECALL_SCHEMA } },
+  });
+  return JSON.parse(text);
+}
+
 // "Criar com IA": a partir do edital/ementa colado, sugere nome, matérias, pesos e formato. O usuário revisa antes de salvar.
 const SPEC_SCHEMA = {
   type: 'object', additionalProperties: false,

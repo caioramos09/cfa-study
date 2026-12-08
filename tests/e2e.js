@@ -32,6 +32,7 @@ function answerFor(body) {
   const sc = body.output_config?.format?.schema;
   if (!sc) return 'OK';
   if (sc.properties.ok) return JSON.stringify({ ok: true });
+  if (sc.properties.got) return JSON.stringify({ got: ['PV cai quando a taxa sobe'], missed: ['A fórmula PV = FV/(1+r)^N'], errors: ['<b>taxa</b> anual e periódica são iguais'], feedback: 'Revise a fórmula.' });
   if (sc.properties.topics) return JSON.stringify(spec);
   if (sc.properties.blocks) return JSON.stringify({ blocks: [1, 2, 3].map((i) => ({ title: `Parte ${i}`, scope: i === 1 ? 'Elementos do crime: fato típico, ilicitude e culpabilidade.' : `Escopo ${i}.` })) });
   if (sc.properties.criteria) return JSON.stringify(grade);
@@ -165,6 +166,13 @@ function sse(text) {
     }
     await page.click('[data-act=next]');
     await page.fill('#recall', 'PV falls when rates rise');
+    if (label === '3-cfa') {
+      await page.click('[data-act=recallai]');
+      await page.waitForSelector('.recall-res');
+      const rr = await page.textContent('.recall-res');
+      check(rr.includes('Lembrou') && rr.includes('Faltou') && rr.includes('Erros') && !(await page.$('.recall-res b b')), 'recordação livre corrigida pela IA (lembrou, faltou, erros; texto escapado)');
+      await page.screenshot({ path: path.join(OUT, '4b-recall.png'), fullPage: true });
+    }
     await page.click('[data-act=compare]');
     await page.click('[data-act=next]');
     await page.locator('.q').nth(0).locator('.opt').nth(1).click();
