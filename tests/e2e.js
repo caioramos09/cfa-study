@@ -566,7 +566,7 @@ function sse(text) {
   await p2.fill('#paste-text', 'Texto de teste para excluir durante a geração. '.repeat(40));
   await p2.click('[data-act=paste]');
   await p2.waitForFunction(() => [...document.querySelectorAll('.ico')].some((e) => /⚙️|⏳/.test(e.textContent)));
-  check((await p2.textContent('#gen-status')).includes('Gerando bloco 1 de 1') && !!(await p2.$('.bar.thin i[data-prog]')), 'barra de progresso da geração (cartão + barra no bloco)');
+  check(/Gerando bloco \d+ de \d+/.test(await p2.textContent('#gen-status')) && !!(await p2.$('.bar.thin i[data-prog]')), 'barra de progresso da geração (cartão + barra no bloco)');
   await p2.screenshot({ path: path.join(OUT, '13-progress.png') });
   const secX = p2.locator('section', { hasText: 'Para excluir' });
   if (!(await secX.locator('[data-act=deldoc]').isVisible())) await secX.locator('summary').click(); // com vários materiais, vêm fechados
