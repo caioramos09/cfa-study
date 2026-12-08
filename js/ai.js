@@ -10,8 +10,9 @@ export const MODELS = [
 ];
 
 const MCQ_ITEM = {
-  type: 'object', additionalProperties: false, required: ['stem', 'options', 'correct', 'explanation', 'difficulty'],
+  type: 'object', additionalProperties: false, required: ['stem', 'options', 'correct', 'explanation', 'difficulty', 'lo'],
   properties: {
+    lo: { type: 'integer' },
     stem: { type: 'string' },
     options: { type: 'array', items: { type: 'string' } },
     correct: { type: 'integer' },
@@ -21,8 +22,9 @@ const MCQ_ITEM = {
 };
 // Certo/errado: uma afirmação por item; vira options ['Certo', 'Errado'] ao salvar.
 const TF_ITEM = {
-  type: 'object', additionalProperties: false, required: ['stem', 'answer', 'explanation', 'difficulty'],
+  type: 'object', additionalProperties: false, required: ['stem', 'answer', 'explanation', 'difficulty', 'lo'],
   properties: {
+    lo: { type: 'integer' },
     stem: { type: 'string' },
     answer: { type: 'boolean' },
     explanation: { type: 'string' },
@@ -73,8 +75,8 @@ const schemaFor = (exam) => ({
     cards: {
       type: 'array',
       items: {
-        type: 'object', additionalProperties: false, required: ['type', 'front', 'back'],
-        properties: { type: { type: 'string', enum: ['qa', 'cloze', 'formula'] }, front: { type: 'string' }, back: { type: 'string' } },
+        type: 'object', additionalProperties: false, required: ['type', 'front', 'back', 'lo'],
+        properties: { type: { type: 'string', enum: ['qa', 'cloze', 'formula'] }, front: { type: 'string' }, back: { type: 'string' }, lo: { type: 'integer' } },
       },
     },
     ...questionProps(exam),
@@ -116,6 +118,9 @@ function questionRules(exam, cfa) {
   return mcq;
 }
 
+// Cada card e questão aponta o objetivo de aprendizagem que testa (mapa de domínio por objetivo).
+const LO_RULE = '- Every card and every question has "lo": the 0-based index, in "los", of the learning outcome it tests. Cover every learning outcome with at least one card or question.';
+
 // Prompt de sistema montado a partir da prova. CFA Level I (3 alternativas) gera o mesmo texto de antes.
 function systemFor(exam) {
   const cfa = exam.kind === 'cfa';
@@ -133,7 +138,7 @@ You turn one chunk of study material for this exam into a compact study unit. Ru
 - "mnemonic": one memorable hook (acronym, analogy or story) for the hardest idea. Empty string if nothing fits.
 - "recall_prompt": one open question asking the learner to explain the chunk's core idea from memory.
 - "cards": 6-15 atomic flashcards. One fact per card. Prefer "why/how/compare" over trivia. Type "cloze" puts "____" in the front where the hidden answer goes; type "formula" asks for a formula or a quick calculation; type "qa" is a plain question.`;
-  return `${head}\n${questionRules(exam, cfa)}\n${cfa ? CFA_TAIL : GENERIC_TAIL}${styleNote(exam)}`;
+  return `${head}\n${questionRules(exam, cfa)}\n${LO_RULE}\n${cfa ? CFA_TAIL : GENERIC_TAIL}${styleNote(exam)}`;
 }
 
 const LANG_NAMES = { en: 'English', pt: 'Brazilian Portuguese', es: 'Spanish' };
@@ -233,7 +238,7 @@ ${langInstruction(exam)}`;
   const okMcq = (q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length;
   if (exam.format === 'tf') {
     data.mcqs = (data.mcqs || []).filter((q) => typeof q.answer === 'boolean')
-      .map((q) => ({ stem: q.stem, options: ['Certo', 'Errado'], correct: q.answer ? 0 : 1, explanation: q.explanation, difficulty: q.difficulty, tf: true }));
+      .map((q) => ({ stem: q.stem, options: ['Certo', 'Errado'], correct: q.answer ? 0 : 1, explanation: q.explanation, difficulty: q.difficulty, tf: true, lo: q.lo }));
   } else if (exam.format === 'itemset') {
     data.mcqs = (data.item_sets || []).flatMap((set, k) => (set.questions || []).filter(okMcq).map((q) => ({ ...q, vignette: set.vignette, setNo: k })));
   } else {

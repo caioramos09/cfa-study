@@ -234,6 +234,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Decisões do handoff tomadas sem consulta (pedido do usuário) | Evoluir o app atual (não reescrever); CFA como prova âncora; nome "Estudos" por enquanto. Pendentes por dependerem da Hostinger: contas, IA no servidor (lotes) e pagamento |
 | Fonte e reportar erro | Cards e questões mostram a fonte (material e páginas do bloco). "Reportar erro" (com observação opcional) manda o item e o texto do bloco para a IA, que corrige ou confirma; a correção substitui o conteúdo e mantém o histórico FSRS |
 | Variações de questões | Ao responder uma questão na revisão, a IA prepara em segundo plano uma variação (mesma ideia, outros números/nomes/cenário, gabarito em outra posição) para a próxima vez. Só múltipla escolha e item set; certo/errado fica de fora. Sem chave ou sem internet, volta a original |
+| Objetivos de aprendizagem | Os LOS de cada bloco são os objetivos. A geração passa a marcar em cada card e questão o objetivo que testa ("lo" = índice no LOS) e a cobrir todos os objetivos. O mapa de domínio mostra um quadrado por objetivo; blocos antigos (sem essa ligação) continuam com um quadrado por bloco. Prioridade e prontidão seguem por matéria |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -300,3 +301,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 08/12/2026 | Nova identidade visual (verde-lousa, marca-texto, Schibsted Grotesk offline). |
 | 08/12/2026 | Fonte em cada card e questão; "reportar erro" com correção pela IA. |
 | 08/12/2026 | Variações de questões preparadas em segundo plano para a revisão seguinte. |
+| 08/12/2026 | Objetivos de aprendizagem: cada card e questão ligado ao seu LOS; mapa de domínio por objetivo. |

@@ -18,14 +18,14 @@ const fails = [];
 const check = (ok, msg) => { console.log((ok ? '✔ ' : '✘ ') + msg); if (!ok) fails.push(msg); };
 
 const mkGen = (n) => ({
-  title: 'Time Value of Money', intro: 'O valor do dinheiro no tempo liga fluxos de caixa de datas diferentes.', los: ['calculate the present value of a cash flow'],
+  title: 'Time Value of Money', intro: 'O valor do dinheiro no tempo liga fluxos de caixa de datas diferentes.', los: ['calculate the present value of a cash flow', 'explain why PV falls when rates rise'],
   summary: ['PV = FV/(1+r)^n', 'Higher rates lower PV'], key_concepts: [{ term: 'Discount rate', explanation: 'Rate used to discount.' }],
   formulas: [{ name: 'PV', formula: 'PV = FV / (1 + r)^N', latex: 'PV = \\frac{FV}{(1 + r)^N}', variables: 'r = rate, N = periods' }, { name: 'Quebrada', formula: 'X = (a', latex: '\\frac{', variables: '' }],
   exam_traps: ['Mixing annual and periodic rates'], mnemonic: 'Money today > money tomorrow', recall_prompt: 'Explain why PV falls when r rises.',
-  cards: [{ type: 'qa', front: 'What happens to PV when r rises?', back: 'It falls.' }, { type: 'cloze', front: 'PV = FV / (1 + r)^____', back: 'N' }, { type: 'formula', front: 'PV of 110 in 1y at 10%?', back: '100' }],
-  mcqs: [0, 1, 2, 3].map((i) => ({ stem: `Q${i}: PV of 110 in one year at 10% is closest to:`, options: ['90.9', '100.0', '121.0', '99.0', '110.0'].slice(0, n), correct: 1, explanation: '110/1.1 = 100.', difficulty: 'easy' })),
+  cards: [{ type: 'qa', front: 'What happens to PV when r rises?', back: 'It falls.', lo: 1 }, { type: 'cloze', front: 'PV = FV / (1 + r)^____', back: 'N', lo: 0 }, { type: 'formula', front: 'PV of 110 in 1y at 10%?', back: '100', lo: 0 }],
+  mcqs: [0, 1, 2, 3].map((i) => ({ stem: `Q${i}: PV of 110 in one year at 10% is closest to:`, options: ['90.9', '100.0', '121.0', '99.0', '110.0'].slice(0, n), correct: 1, explanation: '110/1.1 = 100.', difficulty: 'easy', lo: i % 2 })),
 });
-const tfGen = { ...mkGen(3), mcqs: [true, false, true, false].map((a, i) => ({ stem: `Afirmação ${i}: <b>o PV cai quando a taxa sobe</b>.`, answer: a, explanation: 'Explicação.', difficulty: 'easy' })) };
+const tfGen = { ...mkGen(3), mcqs: [true, false, true, false].map((a, i) => ({ stem: `Afirmação ${i}: <b>o PV cai quando a taxa sobe</b>.`, answer: a, explanation: 'Explicação.', difficulty: 'easy', lo: i % 2 })) };
 const spec = { name: 'TRF Analista', topics: [{ code: 'adm', name: 'Direito Administrativo', weight: 60 }, { code: 'CONST', name: 'Direito Constitucional', weight: 40 }], format: 'tf', options: 2, secs_per_question: 150, lang: 'pt', style: 'Banca Cebraspe' };
 const grade = { criteria: [{ criterion: 'Relação inversa', awarded: 2, comment: 'Correto.' }, { criterion: 'Justificativa', awarded: 1, comment: 'Faltou <i>desconto</i>.' }], feedback: 'Cite o efeito do desconto.' };
 function answerFor(body) {
@@ -332,7 +332,9 @@ function sse(text) {
   await page.waitForSelector('.stats');
   await page.screenshot({ path: path.join(OUT, '8-progress.png'), fullPage: true });
   const sqs = await page.$$eval('.dmgrid .sq', (e) => e.map((x) => x.className));
-  check(sqs.length >= 4 && sqs.some((c) => /dm-(top|mid|low)/.test(c)) && sqs.some((c) => c.includes('dm-none')), `mapa de domínio: um quadrado por bloco (${sqs.length})`);
+  const sqTitles = await page.$$eval('.dmgrid .sq', (e) => e.map((x) => x.title));
+  check(sqTitles.some((t) => t.startsWith('calculate the present value')) && sqTitles.some((t) => t.startsWith('explain why PV')), 'mapa por objetivo de aprendizagem (LOS)');
+  check(sqs.length >= 7 && sqs.some((c) => /dm-(top|mid|low)/.test(c)) && sqs.some((c) => c.includes('dm-none')), `mapa de domínio: quadrados por objetivo ou bloco (${sqs.length})`);
   await page.click('.dmgrid .sq.dm-none');
   await page.waitForSelector('.steps, .topicpick');
   check((await page.evaluate(() => location.hash)).startsWith('#/block/'), 'quadrado do mapa abre o bloco');
@@ -346,7 +348,7 @@ function sse(text) {
 
   const cfaBody = apiBodies.find((x) => x.body.output_config?.format?.schema?.properties?.cards && x.body.messages[0].content.includes('<source>'));
   console.log('api url:', cfaBody.url, 'model:', cfaBody.body.model, 'fallbacks:', cfaBody.body.fallbacks, 'beta hdr:', cfaBody.headers['anthropic-beta'], 'browser hdr:', cfaBody.headers['anthropic-dangerous-direct-browser-access'], 'effort:', cfaBody.body.output_config.effort);
-  check(cfaBody.body.system.startsWith('You are a senior CFA charterholder') && cfaBody.body.system.includes('exactly 3 options (A, B, C)') && cfaBody.body.system.includes('LaTeX in "latex"') && !!cfaBody.body.output_config.format.schema.properties.formulas.items.properties.latex, 'CFA: prompt do CFA, com LaTeX nas fórmulas');
+  check(cfaBody.body.system.startsWith('You are a senior CFA charterholder') && cfaBody.body.system.includes('exactly 3 options (A, B, C)') && cfaBody.body.system.includes('LaTeX in "latex"') && cfaBody.body.system.includes('"lo": the 0-based index') && !!cfaBody.body.output_config.format.schema.properties.cards.items.properties.lo && !!cfaBody.body.output_config.format.schema.properties.formulas.items.properties.latex, 'CFA: prompt do CFA, com LaTeX nas fórmulas');
   const um = cfaBody.body.messages[0].content;
   check(um.startsWith('CFA Level II — topic: Quantitative Methods.') && um.endsWith('Write all output in English (the exam language).'), 'CFA: mensagem com nível, matéria e idioma');
   check(!um.includes('CFA Institute. For'), 'rodapé removido do texto');

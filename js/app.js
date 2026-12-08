@@ -166,6 +166,9 @@ function paintProgress() {
   document.querySelectorAll(`[data-prog="${queue.current}"]`).forEach((el) => { el.style.width = w; });
 }
 
+// Índice do objetivo de aprendizagem (LOS) que o item testa; null se inválido ou ausente.
+const loOk = (lo, data) => (Number.isInteger(lo) && lo >= 0 && lo < (data.los?.length || 0) ? lo : null);
+
 async function saveGenerated(block, data) {
   if (!(await db.get('blocks', block.id))) return; // material excluído enquanto gerava: não recria bloco nem cards
   const now = Date.now();
@@ -181,12 +184,12 @@ async function saveGenerated(block, data) {
   await db.delMany('cards', oldCards.filter((c) => !c.manual).map((c) => c.id));
   await db.delMany('questions', oldQs.map((q) => q.id));
   await db.putMany('cards', (data.cards || []).map((c) => ({
-    id: uid(), examId: block.examId, blockId: block.id, topic: block.topic, type: c.type, front: c.front, back: c.back,
+    id: uid(), examId: block.examId, blockId: block.id, topic: block.topic, type: c.type, front: c.front, back: c.back, lo: loOk(c.lo, data),
     active: false, ...newState(), due: Infinity,
   })));
   await db.putMany('questions', (data.mcqs || []).map((q) => ({
     id: uid(), examId: block.examId, blockId: block.id, topic: block.topic, stem: q.stem, options: q.options, correct: q.correct,
-    explanation: q.explanation, difficulty: q.difficulty, tf: !!q.tf, attempts: 0, wrong: 0, inErrorLog: false,
+    explanation: q.explanation, difficulty: q.difficulty, tf: !!q.tf, lo: loOk(q.lo, data), attempts: 0, wrong: 0, inErrorLog: false,
     ...(q.vignette ? { vignette: q.vignette, setNo: q.setNo } : {}), ...(q.essay ? { essay: true, rubric: q.rubric } : {}),
   })));
   await db.put('blocks', block);
@@ -1115,22 +1118,29 @@ async function viewProgress() {
   const now = Date.now();
   // Mapa de domínio: um quadrado por bloco. Domínio = média da retenção (cards e questões já revisados) e do acerto nas questões.
   const qBlock = Object.fromEntries(questions.map((q) => [q.id, q.blockId]));
-  const blockMastery = (b) => {
+  const qLo = Object.fromEntries(questions.map((q) => [q.id, q.lo]));
+  // Objetivos de um bloco: os LOS da micro-aula, se os itens apontam para eles (blocos novos); senão, o bloco inteiro.
+  const unitsOf = (b) => {
+    const los = b.lesson?.los || [];
+    const linked = [...cards, ...questions].some((x) => x.blockId === b.id && Number.isInteger(x.lo));
+    return linked && los.length ? los.map((text, i) => ({ text, lo: i })) : [{ text: b.title, lo: undefined }];
+  };
+  // lo === undefined: o bloco inteiro; lo = i: só os itens do objetivo i.
+  const blockMastery = (b, lo) => {
     if (!b.studiedAt) return null;
-    const items = [...cards, ...questions].filter((x) => x.blockId === b.id && x.active && x.state && x.state !== 'new');
+    const items = [...cards, ...questions].filter((x) => x.blockId === b.id && (lo === undefined || x.lo === lo) && x.active && x.state && x.state !== 'new');
     const ret = items.length ? items.reduce((a, x) => a + retrievability(x, now), 0) / items.length : null;
-    const ql = log.filter((l) => l.type === 'question' && !l.pretest && qBlock[l.qid] === b.id);
+    const ql = log.filter((l) => l.type === 'question' && !l.pretest && qBlock[l.qid] === b.id && (lo === undefined || qLo[l.qid] === lo));
     const acc = ql.length ? ql.filter((l) => l.correct).length / ql.length : null;
     const known = [ret, acc].filter((x) => x !== null);
     return known.length ? known.reduce((a, x) => a + x, 0) / known.length : 0.8;
   };
   const tone = (m) => (m === null ? 'dm-none' : m >= 0.9 ? 'dm-top' : m >= 0.7 ? 'dm-mid' : 'dm-low');
-  const tipOf = (b, m) => `${b.title} · ${m === null ? 'não estudado' : `domínio ${Math.round(m * 100)}%`}`;
   const mapHtml = exam.topics.map((t) => {
     const bs = blocks.filter((b) => b.topic === t.code).sort((a, b) => a.createdAt - b.createdAt || a.order - b.order);
     if (!bs.length) return '';
     return `<div class="dm"><div class="row"><b class="small">${esc(t.name)}</b><span class="muted small">peso ${t.weight}%</span></div>
-      <div class="dmgrid">${bs.map((b) => { const m = blockMastery(b); return `<button class="sq ${tone(m)}" data-act="open" data-id="${esc(b.id)}" title="${esc(tipOf(b, m))}" aria-label="${esc(tipOf(b, m))}"></button>`; }).join('')}</div></div>`;
+      <div class="dmgrid">${bs.flatMap((b) => unitsOf(b).map((u) => { const m = blockMastery(b, u.lo); const tip = `${u.text} · ${m === null ? 'não estudado' : `domínio ${Math.round(m * 100)}%`}`; return `<button class="sq ${tone(m)}" data-act="open" data-id="${esc(b.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"></button>`; })).join('')}</div></div>`;
   }).join('');
   const minutes = log.filter((l) => l.type === 'study').reduce((a, l) => a + (l.minutes || 0), 0)
     + Math.round(log.filter((l) => l.type === 'review').reduce((a, l) => a + Math.min(l.ms || 0, 120000), 0) / 60000);
@@ -1158,7 +1168,7 @@ async function viewProgress() {
       <div><b>${st}</b><span>dias seguidos</span></div>
     </section>
     ${mapHtml ? `<section class="card"><h3>Mapa de domínio</h3>
-      <p class="muted small">Cada quadrado é um bloco. <span class="lg dm-top"></span> domina <span class="lg dm-mid"></span> em progresso <span class="lg dm-low"></span> esquecendo <span class="lg dm-none"></span> não estudado. Toque para abrir.</p>
+      <p class="muted small">Cada quadrado é um objetivo de aprendizagem (em blocos antigos, o bloco inteiro). <span class="lg dm-top"></span> domina <span class="lg dm-mid"></span> em progresso <span class="lg dm-low"></span> esquecendo <span class="lg dm-none"></span> não estudado. Toque para abrir.</p>
       ${mapHtml}</section>` : ''}
     <section class="card"><h3>Atividade: 14 dias</h3><div class="spark">${last14.map((v) => `<i style="height:${Math.max(4, 100 * v / max)}%" title="${v}"></i>`).join('')}</div></section>
     <section class="card"><h3>Por matéria</h3>
