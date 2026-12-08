@@ -312,6 +312,22 @@ export async function fixItem(kind, item, note, block, exam) {
   return r;
 }
 
+// Variação de questão: mesma ideia, outros números/nomes/cenário, para não decorar o gabarito.
+export async function varyQuestion(q, block, exam) {
+  const n = q.options.length;
+  const schema = { type: 'object', additionalProperties: false, required: ['stem', 'options', 'correct', 'explanation'], properties: { stem: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, correct: { type: 'integer' }, explanation: { type: 'string' } } };
+  const source = block?.kind === 'ai' ? `Scope of the unit: ${block.text}` : `<source>\n${String(block?.text || '').slice(0, 12000)}\n</source>`;
+  const { text } = await call({
+    max_tokens: 4000,
+    system: `You write a NEW variant of an exam question for "${exam.name}". It must test the same concept or skill but must not be answerable by memorizing the original: change the numbers, names, scenario or the direction of the question (e.g. ask for the input instead of the output). Keep the difficulty, the style of the exam and the facts of the source.${q.vignette ? ' Keep it answerable from the same case text (vignette) given below.' : ''} Exactly ${n} options without letter prefixes, "correct" = 0-based index (put it in a different position than the original when possible), and an explanation of why the right answer is right and each distractor is wrong. ${langInstruction(exam)}`,
+    messages: [{ role: 'user', content: `${source}${q.vignette ? `\n\n<case>\n${q.vignette}\n</case>` : ''}\n\n<original>\n${JSON.stringify({ stem: q.stem, options: q.options, correct: q.correct, explanation: q.explanation })}\n</original>` }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+  });
+  const r = JSON.parse(text);
+  if (!Array.isArray(r.options) || r.options.length !== n || !(r.correct >= 0 && r.correct < n)) throw new Error('variação inválida');
+  return r;
+}
+
 // "Criar com IA": a partir do edital/ementa colado, sugere nome, matérias, pesos e formato. O usuário revisa antes de salvar.
 const SPEC_SCHEMA = {
   type: 'object', additionalProperties: false,

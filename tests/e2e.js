@@ -34,6 +34,7 @@ function answerFor(body) {
   if (sc.properties.ok) return JSON.stringify({ ok: true });
   if (sc.properties.verdict && sc.properties.stem) { const n = +((body.system.match(/keep exactly (\d) options/) || [])[1] || 3); return JSON.stringify({ verdict: 'corrected', reason: 'O gabarito estava errado.', stem: 'Questão corrigida pela IA', options: Array.from({ length: n }, (_, k) => 'Opção ' + k), correct: 0, explanation: 'Explicação corrigida.' }); }
   if (sc.properties.verdict) return JSON.stringify({ verdict: 'correct_as_is', reason: 'O card está certo.', front: 'x', back: 'y' });
+  if (sc.properties.stem && sc.properties.correct && !sc.properties.cards) { const n = +((body.system.match(/Exactly (\d) options/) || [])[1] || 3); return JSON.stringify({ stem: 'Variação: PV de 220 em 1 ano a 10% é mais próximo de:', options: ['200', '181.8', '242'].concat(['x', 'y']).slice(0, n), correct: 0, explanation: '220/1.1 = 200.' }); }
   if (sc.properties.got) return JSON.stringify({ got: ['PV cai quando a taxa sobe'], missed: ['A fórmula PV = FV/(1+r)^N'], errors: ['<b>taxa</b> anual e periódica são iguais'], feedback: 'Revise a fórmula.' });
   if (sc.properties.topics) return JSON.stringify(spec);
   if (sc.properties.blocks) return JSON.stringify({ blocks: [1, 2, 3].map((i) => ({ title: `Parte ${i}`, scope: i === 1 ? 'Elementos do crime: fato típico, ilicitude e culpabilidade.' : `Escopo ${i}.` })) });
@@ -291,6 +292,25 @@ function sse(text) {
   await page.click('[data-act=qnext]');
   await page.waitForSelector('.hero');
   check((await page.textContent('.hero')).includes('item(ns) revisados'), 'sessão termina depois de acertar');
+  // Variação preparada para a próxima revisão
+  await page.waitForFunction(async (id) => {
+    const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });
+    const d = req.result; const q = await new Promise((r) => { const g = d.transaction('questions').objectStore('questions').get(id); g.onsuccess = () => r(g.result); }); d.close();
+    return !!q?.variant;
+  }, qDue, { timeout: 15000 });
+  const varBody = apiBodies.filter((x) => (x.body.system || '').includes('NEW variant')).pop();
+  check(!!varBody && varBody.body.messages[0].content.includes('<original>'), 'variação pedida à IA com a questão original e a fonte');
+  await idb(async (all, put, id) => { const q = (await all('questions')).find((x) => x.id === id); await put('questions', [{ ...q, due: Date.now() - 1000 }]); }, qDue);
+  await page.goto('http://localhost:8765/#/');
+  await page.waitForSelector('[data-act=review]');
+  await page.click('[data-act=review]');
+  await page.waitForSelector('.conf');
+  const vtxt = await page.textContent('main');
+  check(vtxt.includes('variação (mesma ideia') && vtxt.includes('Variação: PV de 220'), 'na revisão seguinte aparece a variação, não a original');
+  await page.click('[data-act=conf][data-c=acho]');
+  await page.locator('[data-act=qans]').nth(0).click();
+  check((await page.textContent('.expl')).includes('✅'), 'variação corrigida pelo gabarito dela');
+  await page.click('[data-act=qnext]');
 
   await page.click('#nav a[data-tab=mock]');
   await page.waitForSelector('#mk-n');
@@ -577,6 +597,7 @@ function sse(text) {
   await p2.fill('#paste-text', 'Texto de teste para excluir durante a geração. '.repeat(40));
   await p2.click('[data-act=paste]');
   await p2.waitForFunction(() => [...document.querySelectorAll('.ico')].some((e) => /⚙️|⏳/.test(e.textContent)));
+  await p2.waitForSelector('#gen-status', { timeout: 10000 }).catch(() => {});
   check(/Gerando bloco \d+ de \d+/.test(await p2.textContent('#gen-status')) && !!(await p2.$('.bar.thin i[data-prog]')), 'barra de progresso da geração (cartão + barra no bloco)');
   await p2.screenshot({ path: path.join(OUT, '13-progress.png') });
   const secX = p2.locator('section', { hasText: 'Para excluir' });

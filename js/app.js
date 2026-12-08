@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings, changes } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, varyQuestion, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -754,6 +754,20 @@ async function fixFlow(el, onDone) {
   } catch (e) { toast(e.message, 5000); el.disabled = false; el.textContent = 'Corrigir com IA'; }
 }
 
+// Prepara, em segundo plano, a variação que será mostrada na próxima revisão da questão.
+const varying = new Set();
+async function prepareVariant(id) {
+  if (varying.has(id) || !settings.get().apiKey || !navigator.onLine) return;
+  const q = await db.get('questions', id);
+  if (!q || q.tf || q.essay || !q.options?.length) return;
+  varying.add(id);
+  try {
+    const v = await varyQuestion(q, await db.get('blocks', q.blockId), examsById[q.examId] || exam);
+    const fresh = await db.get('questions', id);
+    if (fresh) await db.put('questions', { ...fresh, variant: { ...v, at: Date.now() } });
+  } catch { /* sem variação: na próxima vez aparece a original */ } finally { varying.delete(id); }
+}
+
 // Cards e questões do bloco: adicionar, editar e excluir (inclusive os gerados pela IA).
 // Atualiza só estas seções, sem sair do passo atual do estudo.
 const cardsInner = (ed) => `<summary>Cards (${ed.cards.length})</summary>
@@ -886,12 +900,13 @@ async function viewReview() {
   let t0 = Date.now();
   let conf = '';
   let picked;
-  const drawQuestion = (q) => {
+  const drawQuestion = (q0) => {
+    const q = q0.variant ? { ...q0, ...q0.variant, isVariant: true } : q0; // variação preparada na revisão anterior
     const answered = picked !== undefined;
     render(`
       <header class="top"><button class="back" data-act="home">‹</button><h1>Revisão</h1><span class="chip">${deck.length} restantes</span></header>
       <section class="card q">
-        <p class="muted small">${esc(topicName(examsById[q.examId], q.topic))} · questão${q.overconf ? ' · você errou com certeza da última vez' : ''}</p>
+        <p class="muted small">${esc(topicName(examsById[q.examId], q.topic))} · questão${q.isVariant ? ' · variação (mesma ideia, outros números)' : ''}${q.overconf ? ' · você errou com certeza da última vez' : ''}</p>
         ${vignetteHtml(q, true)}
         <p class="stem">${nl(q.stem)}</p>
         ${answered ? '' : `<p class="muted small">Antes de responder: quão seguro você está?</p>
@@ -905,16 +920,18 @@ async function viewReview() {
       ${answered ? '<button class="btn primary wide" data-act="qnext">Continuar</button>' : ''}
     `, {
       home: () => go('#/'),
-      conf: (el) => { conf = el.dataset.c; drawQuestion(q); },
-      fix: (el) => fixFlow(el, (it) => { Object.assign(q, it); drawQuestion(q); }),
+      conf: (el) => { conf = el.dataset.c; drawQuestion(q0); },
+      fix: (el) => fixFlow(el, (it) => { Object.assign(q0, it, { variant: null }); drawQuestion(q0); }),
       qans: async (el) => {
         picked = +el.dataset.j;
-        const stored = await db.get('questions', q.id);
+        const stored = await db.get('questions', q0.id);
         if (stored) {
+          stored.variant = null; // variação usada; outra será preparada
           await recordAnswer(stored, picked === q.correct, false, conf);
           if (stored.due - Date.now() < 20 * 60000) deck.push({ ...stored, _q: true }); // errou: volta nesta sessão
+          prepareVariant(stored.id);
         }
-        drawQuestion(q);
+        drawQuestion(q0);
       },
       qnext: () => { deck.shift(); done++; conf = ''; picked = undefined; t0 = Date.now(); draw(); },
     });
