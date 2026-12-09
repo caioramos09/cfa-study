@@ -17,7 +17,7 @@ $origem = $_SERVER['HTTP_ORIGIN'] ?? '';
 if (in_array($origem, ORIGENS, true) || ($cfgOrig = getenv('ESTUDOS_ORIGEM')) && $origem === $cfgOrig) {
   header('Access-Control-Allow-Origin: ' . $origem);
   header('Vary: Origin');
-  header('Access-Control-Allow-Headers: Content-Type, X-Session, X-Base-Version, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, x-api-key, x-stainless-arch, x-stainless-lang, x-stainless-os, x-stainless-package-version, x-stainless-retry-count, x-stainless-runtime, x-stainless-runtime-version, x-stainless-timeout');
+  header('Access-Control-Allow-Headers: ' . ($_SERVER['HTTP_ACCESS_CONTROL_REQUEST_HEADERS'] ?? 'Content-Type, X-Session, X-Base-Version'));
   header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
   header('Access-Control-Expose-Headers: X-Version, request-id');
   header('Access-Control-Max-Age: 86400');

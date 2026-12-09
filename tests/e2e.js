@@ -714,6 +714,72 @@ function sse(text) {
     php.kill();
   } else console.log('(php não instalado: teste de sincronização pulado)');
 
+  // ---- 10. Conta no servidor (api.php): configurar, entrar por código, IA pela ponte e sincronização ----
+  if (spawnSync('php', ['-v']).status === 0) {
+    const adir = path.join(OUT, 'apitest'); fs.rmSync(adir, { recursive: true, force: true }); fs.mkdirSync(adir, { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'servidor/api.php'), path.join(adir, 'api.php'));
+    const upSeen = [];
+    const upstream = http.createServer((req, res) => {
+      let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
+        const body = JSON.parse(b || '{}'); upSeen.push({ key: req.headers['x-api-key'], body });
+        if (!body.stream) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'msg_3', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: answerFor(body) }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 2 } })); }
+        res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(sse(answerFor(body)));
+      });
+    }).listen(8782);
+    const phpA = spawn('php', ['-S', 'localhost:8779', '-t', adir], { stdio: 'ignore', env: { ...process.env, ESTUDOS_DEV: '1', ESTUDOS_UPSTREAM: 'http://localhost:8782', ESTUDOS_ORIGEM: 'http://localhost:8765' } });
+    await new Promise((r) => setTimeout(r, 800));
+    const ctxC = await browser.newContext({ ...devices['iPhone 13'] });
+    const pC = await ctxC.newPage();
+    pC.on('pageerror', (e) => errors.push('pageerror(C): ' + e.message));
+    pC.on('console', (m) => { if (m.type() === 'error') errors.push('console(C): ' + m.text()); });
+    pC.on('dialog', (d) => d.accept());
+    await pC.goto('http://localhost:8765/#/settings');
+    await pC.waitForSelector('#ac-srv');
+    await pC.fill('#ac-srv', 'http://localhost:8779/api.php');
+    await pC.click('[data-act=acstart]');
+    await pC.waitForSelector('#ac-key');
+    await pC.fill('#ac-key', 'sk-ant-SERVIDOR');
+    await pC.fill('#ac-admin', 'admin@exemplo.com');
+    await pC.click('[data-act=acsetup]');
+    await pC.waitForSelector('#ac-email');
+    check((await pC.inputValue('#ac-email')) === 'admin@exemplo.com', 'conta: servidor novo configurado pelo app');
+    await pC.click('[data-act=accode]');
+    await pC.waitForFunction(() => /^\d{6}$/.test(document.getElementById('ac-code')?.value || ''));
+    await pC.click('[data-act=acverify]');
+    await pC.waitForFunction(() => document.getElementById('acct')?.textContent.includes('Conectado como'));
+    await pC.waitForFunction(() => /Uso da IA hoje/.test(document.getElementById('acct-use')?.textContent || ''));
+    const stC = await pC.evaluate(() => JSON.parse(localStorage.getItem('cfa-settings')));
+    check(!!stC.acctToken && !stC.apiKey && stC.acctAdmin === true, 'conta: entrou por código, sem chave da API no aparelho (administrador)');
+    await pC.click('[data-act=diag]');
+    await pC.waitForSelector('[data-act=copydiag]', { timeout: 30000 });
+    const dC = await pC.textContent('#diag');
+    check((dC.match(/✅/g) || []).length >= 4 && upSeen.length >= 4 && upSeen.every((x) => x.key === 'sk-ant-SERVIDOR'), 'conta: a IA passa pelo servidor com a chave dele (diagnóstico ok)');
+    // gerar um bloco pela ponte
+    await pC.goto('http://localhost:8765/#/exam/new');
+    await pC.waitForSelector('[data-t=I]');
+    await pC.click('[data-t=I]'); await pC.click('[data-act=save]');
+    await pC.waitForFunction(() => document.querySelector('h1')?.textContent === 'Hoje');
+    await pC.click('#nav a[data-tab=library]');
+    await pC.waitForSelector('[data-act=mode][data-m=paste]');
+    await pC.click('[data-act=mode][data-m=paste]');
+    await pC.click('[data-act=sample]');
+    await pC.waitForFunction(() => document.getElementById('paste-text').value.length > 1000);
+    await pC.click('[data-act=paste]');
+    await pC.waitForFunction(() => document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.ico')].every((e) => /🔵|✅/.test(e.textContent)), null, { timeout: 30000 });
+    check(upSeen.some((x) => x.body.output_config?.format?.schema?.properties?.cards), 'conta: bloco gerado pela ponte do servidor');
+    // sincronização pela conta
+    await pC.goto('http://localhost:8765/#/settings');
+    await pC.waitForSelector('[data-act=syncnow]');
+    await pC.evaluate(() => { document.getElementById('toast').textContent = ''; });
+    await pC.click('[data-act=syncnow]');
+    await pC.waitForFunction(() => /última em/.test(document.getElementById('sy-status').textContent), null, { timeout: 15000 });
+    check(true, 'conta: sincronização pela conta, sem senha separada');
+    await pC.click('[data-act=logout]');
+    await pC.waitForSelector('#ac-srv');
+    check(!(await pC.evaluate(() => JSON.parse(localStorage.getItem('cfa-settings')).acctToken)), 'conta: sair encerra a sessão no aparelho');
+    await ctxC.close(); phpA.kill(); upstream.close();
+  }
+
   const sw = await page.evaluate(async () => {
     const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 10000))]);
     if (!reg) return 'sem registro';

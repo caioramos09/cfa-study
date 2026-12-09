@@ -151,8 +151,13 @@ function langInstruction(exam) {
   return `Write all output in ${LANG_NAMES[exam.lang] || LANG_NAMES.pt}.`;
 }
 
-function client(key) {
-  return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 3, timeout: 10 * 60 * 1000 });
+// Com conta, a IA passa pelo servidor (a chave da Anthropic fica lá); sem conta, usa a chave deste aparelho.
+export const aiReady = () => { const s = settings.get(); return !!(s.apiKey || s.acctToken); };
+function client() {
+  const s = settings.get();
+  const base = { dangerouslyAllowBrowser: true, maxRetries: 3, timeout: 10 * 60 * 1000 };
+  if (s.acctToken) return new Anthropic({ ...base, apiKey: s.acctToken, baseURL: s.acctServer + '/anthropic', defaultHeaders: { 'X-Session': s.acctToken } });
+  return new Anthropic({ ...base, apiKey: s.apiKey });
 }
 
 const CONN = 'Sem conexão com a API';
@@ -177,8 +182,8 @@ const watch = (stream, onText) => { if (onText) stream.on('text', (_, snapshot) 
 
 async function call(params) {
   const s = settings.get();
-  if (!s.apiKey) throw new Error('Configure sua chave da API em Ajustes.');
-  const c = client(s.apiKey);
+  if (!aiReady()) throw new Error('Entre na sua conta ou coloque a chave da API em Ajustes.');
+  const c = client();
   const model = params.model || s.model;
   const body = { model, max_tokens: params.max_tokens, system: params.system, messages: params.messages, output_config: params.output_config };
   // Para diagnosticar quedas: quanto tempo durou e quanto texto já tinha chegado.
@@ -386,8 +391,8 @@ export async function suggestExam(syllabus) {
 // Diagnóstico: chamadas mínimas, uma por recurso usado na geração, para achar a etapa que falha no aparelho.
 export async function diagnose(exam, onStep) {
   const s = settings.get();
-  if (!s.apiKey) throw new Error('Configure sua chave da API em Ajustes.');
-  const c = client(s.apiKey);
+  if (!aiReady()) throw new Error('Entre na sua conta ou coloque a chave da API em Ajustes.');
+  const c = client();
   const model = s.model;
   const haiku = model.startsWith('claude-haiku');
   const msgs = [{ role: 'user', content: 'Reply with the single word OK.' }];

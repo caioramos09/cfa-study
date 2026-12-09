@@ -120,14 +120,14 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 > Bônus: com a IA no servidor, a geração usa a **API de lotes da Anthropic** (metade do preço) e **não precisa do app aberto**, o que resolve de vez o problema do iPhone.
 > Hospedagem: **Hostinger** por enquanto (PHP + MySQL + cron já inclusos). Migrar para VPS só quando o volume pedir.
 
-### Fase 5: Fundação comercial (antes de cobrar) ⚪
+### Fase 5: Fundação comercial (antes de cobrar) 🟡
 | # | Item | Por quê | Esforço |
 |---|---|---|---|
 | 5.1 | **Hospedagem na Hostinger com domínio próprio + HTTPS**, publicação automática pelo Git (GitHub → Hostinger) | Endereço profissional; app, servidor e sync no mesmo domínio | Baixo (já preparado: `servidor/sync.php`, Git do hPanel) |
-| 5.2 | **Contas de usuário**: login por e-mail com link mágico (sem senha), sessão no navegador | Cada cliente com seus dados, em qualquer aparelho | Médio |
-| 5.3 | **Banco de dados (MySQL na Hostinger)**: dados por usuário, sincronização automática, mesclagem por item (não só "qual versão manter") | Sem perda de dados entre iPhone/Mac | Médio-alto |
-| 5.4 | **IA pelo servidor (proxy PHP)**: a chave fica no servidor; geração via API de lotes + cron para buscar resultados; o app só envia o pedido e recebe pronto | Cliente não precisa de chave; ~50% mais barato; funciona com o app fechado | Médio-alto |
-| 5.5 | **Medição e limites de uso** por usuário (blocos/mês, correções de dissertativa, "Criar com IA") | Controlar custo de IA, base dos planos | Médio |
+| 5.2 | 🟢 **Contas de usuário** (feito: código de 6 dígitos por e-mail, mais simples que link mágico num app instalado): login por e-mail com link mágico (sem senha), sessão no navegador | Cada cliente com seus dados, em qualquer aparelho | Médio |
+| 5.3 | 🟡 **Banco de dados** (feito com SQLite no próprio servidor, sem criar banco; sincronização por conta já funciona. Falta mesclar item a item): dados por usuário, sincronização automática, mesclagem por item (não só "qual versão manter") | Sem perda de dados entre iPhone/Mac | Médio-alto |
+| 5.4 | 🟡 **IA pelo servidor (proxy PHP)** (feito: ponte com a chave no servidor, streaming; falta a geração em lotes com o app fechado): a chave fica no servidor; geração via API de lotes + cron para buscar resultados; o app só envia o pedido e recebe pronto | Cliente não precisa de chave; ~50% mais barato; funciona com o app fechado | Médio-alto |
+| 5.5 | 🟡 **Medição e limites de uso** (feito: 300 pedidos/dia por conta, administrador sem limite; falta por plano) por usuário (blocos/mês, correções de dissertativa, "Criar com IA") | Controlar custo de IA, base dos planos | Médio |
 | 5.6 | **Monitoramento de erros** (registro no servidor + alerta por e-mail) e **backup diário do banco** | Saber dos problemas antes do cliente; não perder dados | Baixo |
 | 5.7 | **Jurídico/LGPD**: termos de uso, política de privacidade, exclusão de conta e dados, aviso de que o material enviado é responsabilidade do usuário | Obrigatório para vender no Brasil | Baixo (texto) + revisão de advogado |
 | 5.8 | **Marca**: nome próprio, logo, ícones. Uso de "CFA®" só descritivo ("preparação para o exame CFA®") com aviso de que não há vínculo com o CFA Institute; nada de conteúdo oficial do currículo | Evitar problema de marca registrada e direitos autorais | Baixo |
@@ -235,6 +235,7 @@ Pela diretriz de uso pessoal e sem backend, nada aqui foi feito. O que cada item
 | Fonte e reportar erro | Cards e questões mostram a fonte (material e páginas do bloco). "Reportar erro" (com observação opcional) manda o item e o texto do bloco para a IA, que corrige ou confirma; a correção substitui o conteúdo e mantém o histórico FSRS |
 | Variações de questões | Ao responder uma questão na revisão, a IA prepara em segundo plano uma variação (mesma ideia, outros números/nomes/cenário, gabarito em outra posição) para a próxima vez. Só múltipla escolha e item set; certo/errado fica de fora. Sem chave ou sem internet, volta a original |
 | Objetivos de aprendizagem | Os LOS de cada bloco são os objetivos. A geração passa a marcar em cada card e questão o objetivo que testa ("lo" = índice no LOS) e a cobrir todos os objetivos. O mapa de domínio mostra um quadrado por objetivo; blocos antigos (sem essa ligação) continuam com um quadrado por bloco. Prioridade e prontidão seguem por matéria |
+| Servidor (Fase 5) | `servidor/api.php` + SQLite (`dados/app.sqlite`), sem criar banco. Configurado no primeiro uso pelo próprio app (chave da Anthropic e e-mail do administrador; quem configurar primeiro manda, então configure logo depois de publicar). Contas por código de 6 dígitos por e-mail (PHP mail()). A IA passa por `api.php/anthropic/v1/...` com a chave do servidor; o app usa o mesmo SDK, só troca o endereço. Limite: 300 pedidos/dia por conta. Sincronização por conta substitui o sync.php |
 | Fraqueza da matéria | Média da retenção FSRS e do acerto em questões (sem pré-teste). Vai de 1 (domina) a 2 (não lembra); matéria sem dados conta 1,5 |
 
 ## Como foi verificado
@@ -302,3 +303,4 @@ Opção recomendada: **GitHub Pages** (grátis, ~5 min). Passo a passo virá na 
 | 08/12/2026 | Fonte em cada card e questão; "reportar erro" com correção pela IA. |
 | 08/12/2026 | Variações de questões preparadas em segundo plano para a revisão seguinte. |
 | 08/12/2026 | Objetivos de aprendizagem: cada card e questão ligado ao seu LOS; mapa de domínio por objetivo. |
+| 09/12/2026 | Fase 5 iniciada: servidor com contas por código no e-mail, IA pela chave do servidor (ninguém precisa de chave no aparelho), limite diário e sincronização por conta. Testado com servidor PHP local e IA simulada. |

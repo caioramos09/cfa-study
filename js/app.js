@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings, changes } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, varyQuestion, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, varyQuestion, aiReady, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -112,7 +112,7 @@ const queue = {
   },
   async run() {
     if (this.running) return;
-    if (!settings.get().apiKey) { toast('Configure a chave da API em Ajustes para gerar o conteúdo.'); return; }
+    if (!aiReady()) { toast('Entre na sua conta ou coloque a chave da API em Ajustes para gerar o conteúdo.'); return; }
     this.running = true;
     this.done = 0;
     let lock = null;
@@ -327,7 +327,7 @@ async function viewToday() {
         <h2>Próximo passo: conteúdo</h2>
         <p>As questões nascem dos blocos de estudo. Envie um PDF ou slides, ou deixe a IA escrever o conteúdo de uma matéria. O app divide tudo em blocos de ~15 min com micro-aula, flashcards e questões no estilo da prova.</p>
         <div class="row gap"><button class="btn primary" data-act="lib">📄 Enviar material</button><button class="btn" data-act="libai">🧠 Gerar com IA</button></div>
-        ${!settings.get().apiKey ? '<p class="muted small">Antes, coloque sua chave da API do Claude em Ajustes.</p>' : ''}
+        ${!aiReady() ? '<p class="muted small">Antes, entre na sua conta (ou coloque a chave da API) em Ajustes.</p>' : ''}
       </section>` : ''}
     ${hello ? '' : `<section class="card session">
       <div class="ready">${ring}<div><b>Prontidão</b><p class="muted small">${anyStudied ? `Estimativa: material estudado × desempenho${calibrated ? ', ajustada pelo último simulado' : '. Faça um simulado para calibrar'}.` : 'Estude o primeiro bloco para começar a medir.'}</p></div></div>
@@ -415,7 +415,7 @@ async function viewLibrary() {
       <div id="up-panel">${libPanel()}</div>
       <div id="up-status"></div>
     </section>
-    ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p>${!settings.get().apiKey ? '<p class="warn small">⚠️ Falta a chave da API neste app (cada app/navegador guarda a sua). Coloque em Ajustes.</p>' : ''}<button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
+    ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p>${!aiReady() ? '<p class="warn small">⚠️ Falta entrar na conta ou colocar a chave da API neste app (cada app/navegador guarda a sua). Veja Ajustes.</p>' : ''}<button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
     ${docs.map((d) => {
       const bs = (byDoc[d.id] || []).sort((a, b) => a.order - b.order);
       const done = bs.filter((b) => b.studiedAt).length;
@@ -449,7 +449,7 @@ async function viewLibrary() {
       handleUpload([new File([text], name.replace(/[\\/]/g, '-') + '.txt', { type: 'text/plain' })], topic);
     },
     nosource: async (el) => {
-      if (!settings.get().apiKey) return toast('Configure a chave da API em Ajustes.');
+      if (!aiReady()) return toast('Configure a chave da API em Ajustes.');
       const topic = document.getElementById('up-topic').value;
       if (topic === AUTO) return toast('Escolha a matéria no passo 1 (a IA precisa saber o assunto).');
       const focus = document.getElementById('ns-focus').value.trim();
@@ -532,7 +532,7 @@ async function handleUpload(files, topic) {
       await db.put('docs', doc);
       await db.putMany('blocks', blocks);
       toast(`${file.name}: ${blocks.length} blocos criados.`);
-      if (settings.get().apiKey && confirm(`Gerar agora o conteúdo dos ${blocks.length} blocos de "${doc.name}"? (usa a API do Claude)`)) {
+      if (aiReady() && confirm(`Gerar agora o conteúdo dos ${blocks.length} blocos de "${doc.name}"? (usa a API do Claude)`)) {
         await queue.add(blocks.map((b) => b.id));
       }
     } catch (e) {
@@ -559,7 +559,7 @@ async function viewBlock(id) {
         ${b.status === 'error' ? `<p class="warn">⚠️ ${esc(b.error)}</p>` : ''}
         ${b.status === 'generating' ? `<p id="gen-status" class="small">${genStatusText()}</p><div class="bar"><i id="gen-bar" style="width:${Math.round(queue.pct * 100)}%"></i></div><p class="muted small">Mantenha o app aberto e a tela ligada.</p>`
           : b.status === 'queued' && queue.running ? '<p>⏳ Na fila de geração… mantenha o app aberto.</p>'
-          : `${!settings.get().apiKey ? '<p class="warn small">⚠️ Falta a chave da API neste app. Coloque em Ajustes.</p>' : ''}<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
+          : `${!aiReady() ? '<p class="warn small">⚠️ Falta entrar na conta ou colocar a chave da API neste app. Veja Ajustes.</p>' : ''}<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
         <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
       </section>
       ${editorSection(ed)}
@@ -760,7 +760,7 @@ async function fixFlow(el, onDone) {
 // Prepara, em segundo plano, a variação que será mostrada na próxima revisão da questão.
 const varying = new Set();
 async function prepareVariant(id) {
-  if (varying.has(id) || !settings.get().apiKey || !navigator.onLine) return;
+  if (varying.has(id) || !aiReady() || !navigator.onLine) return;
   const q = await db.get('questions', id);
   if (!q || q.tf || q.essay || !q.options?.length) return;
   varying.add(id);
@@ -1182,6 +1182,59 @@ async function viewProgress() {
   `, { open: (el) => go('#/block/' + el.dataset.id) });
 }
 
+// ---------- CONTA (servidor/api.php) ----------
+const defaultApiUrl = () => (/github\.io$|localhost$/.test(location.hostname) ? '' : location.origin + location.pathname.replace(/[^/]*$/, '') + 'servidor/api.php');
+let acctEmail = '';
+async function acctApi(path, body) {
+  const srv = document.getElementById('ac-srv')?.value.trim().replace(/\/+$/, '') || settings.get().acctServer;
+  let res;
+  try { res = await fetch(srv + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' }); } catch (e) {
+    throw new Error(`Não consegui falar com o servidor (${e.message}). Confira o endereço.`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && res.status !== 503) throw new Error(data.erro || `Erro ${res.status} no servidor.`);
+  return { srv, data, status: res.status };
+}
+// Passos: start (confere o servidor) → setup (primeira vez: chave e administrador) → code (envia código) → verify (entra).
+async function acctFlow(step) {
+  const box = document.getElementById('ac-step');
+  const v = (id) => document.getElementById(id)?.value.trim() || '';
+  try {
+    if (step === 'start') {
+      const { data } = await acctApi('/status');
+      if (!data.configurado) {
+        box.innerHTML = `<p class="small">Servidor novo: configure uma vez. A chave fica só no servidor.</p>
+          <label class="lbl">Chave da API da Anthropic</label><input id="ac-key" type="password" autocomplete="off" placeholder="sk-ant-…">
+          <label class="lbl">E-mail do administrador (você)</label><input id="ac-admin" type="email" autocomplete="email">
+          <button class="btn primary" data-act="acsetup">Configurar servidor</button>`;
+      } else acctEmailStep(box);
+    }
+    if (step === 'setup') {
+      await acctApi('/setup', { anthropicKey: v('ac-key'), adminEmail: v('ac-admin') });
+      toast('Servidor configurado.');
+      acctEmailStep(box, v('ac-admin'));
+    }
+    if (step === 'code') {
+      acctEmail = v('ac-email');
+      const { data } = await acctApi('/auth/code', { email: acctEmail });
+      box.innerHTML = `<p class="small">Enviamos um código de 6 dígitos para <b>${esc(acctEmail)}</b> (veja também o spam).</p>
+        <label class="lbl">Código</label><input id="ac-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${esc(data.devCode || '')}">
+        <div class="row gap"><button class="btn primary" data-act="acverify">Entrar</button><button class="btn small" data-act="acstart">Voltar</button></div>`;
+    }
+    if (step === 'verify') {
+      const { srv, data } = await acctApi('/auth/verify', { email: acctEmail, code: v('ac-code') });
+      settings.set({ acctServer: srv, acctToken: data.token, acctEmail: data.email, acctAdmin: data.admin, syncVersion: '', syncAt: 0 });
+      toast('Pronto! Você entrou na conta.');
+      await viewSettings();
+      sync.run(false);
+    }
+  } catch (e) { toast(e.message, 6000); }
+}
+const acctEmailStep = (box, email = '') => {
+  box.innerHTML = `<label class="lbl">Seu e-mail</label><input id="ac-email" type="email" autocomplete="email" value="${esc(email)}">
+    <button class="btn primary" data-act="accode">Enviar código</button>`;
+};
+
 // ---------- AJUSTES ----------
 let diagText = '';
 const BACKUP_DAYS = 7;
@@ -1195,9 +1248,19 @@ async function viewSettings() {
   const ver = ((await globalThis.caches?.keys?.().catch(() => [])) || []).filter((k) => k.startsWith('estudos-v')).sort((a, b) => +b.slice(9) - +a.slice(9))[0] || '';
   render(`
     <header class="top"><h1>Ajustes</h1></header>
+    <section class="card" id="acct">
+      <h2>Conta</h2>
+      ${s.acctToken ? `<p>Conectado como <b>${esc(s.acctEmail)}</b>${s.acctAdmin ? ' (administrador)' : ''}.</p>
+        <p class="muted small">A IA usa a chave do servidor: este aparelho não precisa de chave. Seus dados sincronizam pela conta. <span id="acct-use"></span></p>
+        <button class="btn small" data-act="logout">Sair</button>`
+      : `<p class="muted small">Com conta, a IA roda pela chave do servidor (ninguém precisa de chave no aparelho) e os dados sincronizam entre iPhone e Mac.</p>
+        <label class="lbl">Servidor</label>
+        <input id="ac-srv" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/servidor/api.php" value="${esc(s.acctServer || defaultApiUrl())}">
+        <div id="ac-step"><button class="btn" data-act="acstart">Continuar</button></div>`}
+    </section>
     <section class="card">
       <h2>IA (Claude)</h2>
-      <label class="lbl">Chave da API</label>
+      <label class="lbl">Chave da API${s.acctToken ? ' (não precisa: você está na conta)' : ' (sem conta)'}</label>
       <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(s.apiKey)}">
       <p class="muted small">Crie em console.anthropic.com → API Keys. Fica salva só neste aparelho.</p>
       <label class="lbl">Modelo</label>
@@ -1218,11 +1281,13 @@ async function viewSettings() {
     <section class="card">
       <h2>Sincronização entre aparelhos</h2>
       <p class="muted small">Mantém iPhone e Mac com os mesmos dados, usando o arquivo <b>sync.php</b> no seu servidor (ex.: Hostinger). A chave da API não é enviada.</p>
+      ${s.acctToken ? `<p class="small">Ativa pela sua conta (${esc(s.acctEmail)}).</p><button class="btn" data-act="syncnow">Sincronizar agora</button>` : `
       <label class="lbl">Endereço do sync.php</label>
       <input id="sy-url" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/sync.php" value="${esc(s.syncUrl || defaultSyncUrl())}">
       <label class="lbl">Senha (na primeira vez, a que você digitar vira a senha do servidor; 16+ caracteres)</label>
       <input id="sy-token" type="password" autocomplete="off" value="${esc(s.syncToken || '')}">
       <div class="row gap"><button class="btn" data-act="syncsave">Salvar e sincronizar</button>${s.syncUrl ? '<button class="btn small" data-act="syncoff">Desativar</button>' : ''}</div>
+      `}
       <p class="small" id="sy-status">Sincronização: ${syncLabel()}</p>
     </section>
     <section class="card">
@@ -1289,6 +1354,17 @@ async function viewSettings() {
       }
       el.disabled = false;
     },
+    acstart: () => acctFlow('start'),
+    acsetup: () => acctFlow('setup'),
+    accode: () => acctFlow('code'),
+    acverify: () => acctFlow('verify'),
+    logout: async () => {
+      const st = settings.get();
+      try { await fetch(st.acctServer + '/auth/logout', { method: 'POST', headers: { 'X-Session': st.acctToken } }); } catch { /* offline: só sai daqui */ }
+      settings.set({ acctToken: '', acctEmail: '', acctAdmin: false, syncVersion: '', syncAt: 0 });
+      toast('Você saiu da conta.');
+      viewSettings();
+    },
     syncsave: async () => {
       const url = document.getElementById('sy-url').value.trim();
       const token = document.getElementById('sy-token').value.trim();
@@ -1298,6 +1374,7 @@ async function viewSettings() {
       settings.set({ syncUrl: url, syncToken: token, ...(changed ? { syncVersion: '', syncAt: 0 } : {}) });
       await sync.run(false);
     },
+    syncnow: () => sync.run(false),
     syncoff: () => { settings.set({ syncUrl: '', syncToken: '', syncVersion: '', syncAt: 0 }); toast('Sincronização desativada.'); viewSettings(); },
     copydiag: async () => {
       try { await navigator.clipboard.writeText(diagText); toast('Copiado. Cole na conversa com o Claude.'); } catch { toast('Não consegui copiar; tire um print da tela.'); }
@@ -1325,6 +1402,12 @@ async function viewSettings() {
       go('#/');
     },
   });
+  if (s.acctToken) {
+    fetch(s.acctServer + '/me', { headers: { 'X-Session': s.acctToken }, cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+      const el = document.getElementById('acct-use');
+      if (el && me) el.textContent = me.limite ? `Uso da IA hoje: ${me.usoHoje} de ${me.limite} pedidos.` : `Uso da IA hoje: ${me.usoHoje} pedidos (sem limite).`;
+    }).catch(() => {});
+  }
 }
 
 // Lembrete: arquivo .ics com evento diário recorrente (o iOS só notifica PWA via Web Push, que exige servidor).
@@ -1351,7 +1434,7 @@ function reminderIcs(hhmm) {
 }
 
 // Configurações que nunca saem do aparelho (nem no backup, nem na sincronização).
-const LOCAL_ONLY = ['apiKey', 'syncUrl', 'syncToken', 'syncVersion', 'syncAt', 'lastBackup'];
+const LOCAL_ONLY = ['apiKey', 'syncUrl', 'syncToken', 'syncVersion', 'syncAt', 'lastBackup', 'acctServer', 'acctToken', 'acctEmail', 'acctAdmin'];
 
 async function buildBackup() {
   const s = settings.get();
@@ -1422,18 +1505,19 @@ async function importBackup(file) {
 // Se os dois lados mudaram, pergunta qual manter.
 const sync = {
   busy: false,
-  on: () => { const s = settings.get(); return !!(s.syncUrl && s.syncToken); },
+  on: () => { const s = settings.get(); return !!(s.acctToken || (s.syncUrl && s.syncToken)); },
   dirty: () => changes.last() > (settings.get().syncAt || 0),
   async req(method, { query = '', body, base } = {}) {
     const s = settings.get();
-    const headers = { 'X-Sync-Token': s.syncToken };
+    const headers = s.acctToken ? { 'X-Session': s.acctToken } : { 'X-Sync-Token': s.syncToken };
+    const url = s.acctToken ? s.acctServer + '/sync' : s.syncUrl;
     if (body) headers['Content-Type'] = 'application/json';
     if (base !== undefined) headers['X-Base-Version'] = base;
     let res;
-    try { res = await fetch(s.syncUrl + query, { method, headers, body, cache: 'no-store' }); } catch (e) {
+    try { res = await fetch(url + query, { method, headers, body, cache: 'no-store' }); } catch (e) {
       throw new Error(`Não consegui falar com o servidor de sincronização (${e.message}). Confira o endereço e a internet.`);
     }
-    if (res.status === 401) throw new Error('Sincronização: senha errada (confira o sync.php e Ajustes).');
+    if (res.status === 401) throw new Error(s.acctToken ? 'Sincronização: sua sessão expirou. Entre de novo em Ajustes → Conta.' : 'Sincronização: senha errada (confira o sync.php e Ajustes).');
     return res;
   },
   async push(force = false) {
@@ -1709,7 +1793,7 @@ queue.listeners.add(() => { if (view.name === 'library' || view.name === 'today'
 // Geração interrompida por falta de conexão (app em segundo plano, tela apagada, internet oscilando):
 // ao voltar para o app ou a internet voltar, tenta de novo (até 3 vezes por bloco).
 async function resumeAfterDrop() {
-  if (document.visibilityState !== 'visible' || queue.running || !settings.get().apiKey) return;
+  if (document.visibilityState !== 'visible' || queue.running || !aiReady()) return;
   const failed = (await db.byIndex('blocks', 'status', 'error')).filter((b) => /conexão/i.test(b.error || '') && (b.retries || 0) < 3);
   for (const b of failed) { b.retries = (b.retries || 0) + 1; b.status = 'queued'; b.error = ''; await db.put('blocks', b); }
   if (failed.length) toast(`Retomando ${failed.length} bloco(s) interrompido(s)…`);
