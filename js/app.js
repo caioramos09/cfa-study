@@ -1,7 +1,7 @@
 import { db, uid, settings, legacySettings, changes } from './db.js';
 import { newState, schedule, retrievability, previewLabel } from './fsrs.js';
 import { extract, chunk, looksScanned } from './ingest.js';
-import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, varyQuestion, aiReady, MODELS } from './ai.js';
+import { generateBlock, testKey, suggestExam, gradeEssay, planTopic, diagnose, gradeRecall, fixItem, varyQuestion, aiReady, submitBatch, batchResults, parseBlock, MODELS } from './ai.js';
 import { cfaExam, blankExam, topicName, topicWeight, LANGS, FORMATS } from './topics.js';
 
 const $app = document.getElementById('app');
@@ -25,6 +25,8 @@ const srcLabel = (b) => (b.kind === 'ai' ? 'sem material' : `${b.kind === 'slide
 const fmtLabel = (e) => (e.format === 'tf' ? 'certo/errado' : `${e.options} alternativas${e.format === 'itemset' ? ', item set' : e.format === 'essay' ? ' + dissertativas' : ''}`);
 
 let handlers = {};
+// Ações disponíveis em qualquer tela.
+const GLOBAL_ACTS = { pollnow: async () => { await queue.poll(); route(); } };
 let view = { name: '', cleanup: null };
 
 // ---------- Utilidades de interface ----------
@@ -58,7 +60,7 @@ function render(html, h = {}) {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  const fn = handlers[el.dataset.act];
+  const fn = handlers[el.dataset.act] || GLOBAL_ACTS[el.dataset.act];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 document.addEventListener('change', (e) => {
@@ -95,6 +97,7 @@ const examPicker = () => `<select class="exam-pick" data-change="pickexam" aria-
 const pickExam = (el) => { if (el.value === '__new') return go('#/exam/new'); settings.set({ activeExam: el.value }); route(); };
 
 // ---------- Fila de geração por IA ----------
+// Sem conta: gera um bloco por vez, aqui (precisa do app aberto). Com conta: envia todos num lote ao servidor.
 const queue = {
   running: false,
   current: null,
@@ -110,9 +113,53 @@ const queue = {
     }
     this.run();
   },
+  async runBatch() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      const qd = await db.byIndex('blocks', 'status', 'queued');
+      if (!qd.length) return;
+      const items = [];
+      for (const b of qd) items.push({ block: b, exam: examsById[b.examId] || (await db.get('exams', b.examId)) || exam });
+      try {
+        const batchId = await submitBatch(items);
+        await db.putMany('blocks', qd.map((b) => ({ ...b, status: 'batched', batchId, batchedAt: Date.now(), error: '' })));
+        toast(`${qd.length} bloco(s) enviados para gerar no servidor. Pode fechar o app; o conteúdo aparece quando você voltar.`, 6000);
+      } catch (e) {
+        await db.putMany('blocks', qd.map((b) => ({ ...b, status: 'error', error: e.message })));
+        toast(e.message, 6000);
+      }
+    } finally { this.running = false; this.notify(); }
+  },
+  // Confere os lotes pendentes e salva os blocos prontos.
+  async poll() {
+    if (this.polling || !settings.get().acctToken || !navigator.onLine) return;
+    this.polling = true;
+    try {
+      const pend = await db.byIndex('blocks', 'status', 'batched');
+      for (const batchId of [...new Set(pend.map((b) => b.batchId))]) {
+        let r;
+        try { r = await batchResults(batchId); } catch { continue; }
+        if (!r.ended) continue;
+        for (const it of r.results) {
+          const b = await db.get('blocks', it.id);
+          if (!b || b.status !== 'batched') continue; // excluído ou já resolvido
+          const ex = examsById[b.examId] || (await db.get('exams', b.examId)) || exam;
+          try {
+            if (it.error) throw new Error(it.error);
+            await saveGenerated(b, parseBlock(it.text, ex));
+          } catch (e) { b.status = 'error'; b.error = e.message; await db.put('blocks', b); }
+        }
+        const left = (await db.byIndex('blocks', 'status', 'batched')).filter((b) => b.batchId === batchId);
+        for (const b of left) { b.status = 'error'; b.error = 'O servidor não devolveu este bloco. Tente gerar de novo.'; await db.put('blocks', b); }
+        toast('Conteúdo novo gerado no servidor está pronto.');
+      }
+    } finally { this.polling = false; this.notify(); }
+  },
   async run() {
     if (this.running) return;
     if (!aiReady()) { toast('Entre na sua conta ou coloque a chave da API em Ajustes para gerar o conteúdo.'); return; }
+    if (settings.get().acctToken) return this.runBatch();
     this.running = true;
     this.done = 0;
     let lock = null;
@@ -152,7 +199,9 @@ const queue = {
 
 // Barra de progresso da geração: atualiza só os elementos da barra (sem redesenhar a tela).
 const genStatusText = () => `⚙️ Gerando bloco ${Math.min(queue.done + 1, Math.max(queue.total, 1))} de ${Math.max(queue.total, 1)} · ${queue.pct ? `${Math.round(queue.pct * 100)}%` : 'preparando (a IA está lendo o material)…'}`;
-const genCard = () => (queue.running ? `<section class="card" id="gen-card"><p class="small" id="gen-status">${genStatusText()}</p>
+let batchedCount = 0; // blocos gerando no servidor (atualizado a cada rota)
+const batchCard = () => (batchedCount ? `<section class="card" id="batch-card"><p class="small">☁️ Gerando no servidor: ${batchedCount} bloco(s). Pode fechar o app; o conteúdo aparece quando você voltar (em geral, minutos).</p><button class="btn small" data-act="pollnow">Verificar agora</button></section>` : '');
+const genCard = () => batchCard() + (queue.running ? `<section class="card" id="gen-card"><p class="small" id="gen-status">${genStatusText()}</p>
   <div class="bar"><i id="gen-bar" style="width:${Math.round(queue.pct * 100)}%"></i></div>
   <p class="muted small">Mantenha o app aberto e a tela ligada. Se sair, a geração continua quando você voltar.</p></section>` : '');
 let paintT = 0;
@@ -280,7 +329,7 @@ async function viewToday() {
   const today = dayKey(Date.now());
   const studiedToday = blocks.filter((b) => b.studiedAt && dayKey(b.studiedAt) === today).length;
   const errors = questions.filter((q) => q.inErrorLog).length;
-  const pendingGen = blocks.filter((b) => ['raw', 'queued', 'generating', 'error'].includes(b.status)).length;
+  const pendingGen = blocks.filter((b) => ['raw', 'queued', 'generating', 'batched', 'error'].includes(b.status)).length;
   const dte = daysToExam();
   const remaining = blocks.filter((b) => !b.studiedAt).length;
   let plan = '';
@@ -360,7 +409,7 @@ async function viewToday() {
 }
 
 function blockRow(b) { // b.why: motivo da sugestão (só na tela Hoje)
-  const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
+  const icon = { raw: '⚪', queued: '⏳', generating: '⚙️', batched: '☁️', error: '⚠️', ready: '🔵' }[b.status] || '⚪';
   return `<button class="item" data-act="open" data-id="${b.id}">
     <span class="ico">${b.studiedAt ? '✅' : icon}</span>
     <span class="grow"><b>${esc(b.title)}</b><br><span class="muted small">${esc(topicName(examsById[b.examId] || exam, b.topic))} · ${srcLabel(b)} · ~${Math.max(10, Math.round(b.words / 120))} min</span>${b.why ? `<br><span class="why small">💡 ${esc(b.why)}</span>` : ''}${b.status === 'generating' ? `<span class="bar thin"><i data-prog="${b.id}" style="width:${queue.current === b.id ? Math.round(queue.pct * 100) : 0}%"></i></span>` : ''}</span>
@@ -1766,6 +1815,7 @@ async function route() {
   view.name = name || 'today';
   try {
     exams = (await db.all('exams')).sort((a, b) => a.createdAt - b.createdAt);
+    batchedCount = (await db.byIndex('blocks', 'status', 'batched')).length;
     examsById = Object.fromEntries(exams.map((e) => [e.id, e]));
     exam = examsById[settings.get().activeExam] || exams[0] || null;
     if (name === 'exam') await viewExam(arg);
@@ -1789,6 +1839,9 @@ async function route() {
 
 window.addEventListener('hashchange', route);
 queue.listeners.add(() => { if (view.name === 'library' || view.name === 'today') route(); });
+// Lotes no servidor: confere ao abrir, ao voltar para o app e a cada minuto enquanto houver pendentes.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') queue.poll(); });
+setInterval(() => { if (document.visibilityState === 'visible' && batchedCount) queue.poll(); }, 60000);
 
 // Geração interrompida por falta de conexão (app em segundo plano, tela apagada, internet oscilando):
 // ao voltar para o app ou a internet voltar, tenta de novo (até 3 vezes por bloco).
@@ -1808,6 +1861,7 @@ window.addEventListener('online', resumeAfterDrop);
   const stuck = await db.byIndex('blocks', 'status', 'generating');
   for (const b of stuck) { b.status = 'queued'; await db.put('blocks', b); }
   if ((await db.byIndex('blocks', 'status', 'queued')).length) queue.run();
+  queue.poll();
   navigator.storage?.persist?.();
   route();
   sync.run(true);

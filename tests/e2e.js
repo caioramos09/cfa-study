@@ -719,9 +719,14 @@ function sse(text) {
     const adir = path.join(OUT, 'apitest'); fs.rmSync(adir, { recursive: true, force: true }); fs.mkdirSync(adir, { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'servidor/api.php'), path.join(adir, 'api.php'));
     const upSeen = [];
+    let batchReqs = [], batchPolls = 0;
     const upstream = http.createServer((req, res) => {
       let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
-        const body = JSON.parse(b || '{}'); upSeen.push({ key: req.headers['x-api-key'], body });
+        const body = JSON.parse(b || '{}'); upSeen.push({ key: req.headers['x-api-key'], body, url: req.url, method: req.method });
+        // Lotes (Message Batches)
+        if (req.url === '/v1/messages/batches' && req.method === 'POST') { batchReqs = body.requests; batchPolls = 0; res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'msgbatch_test', processing_status: 'in_progress', request_counts: { processing: batchReqs.length } })); }
+        if (req.url === '/v1/messages/batches/msgbatch_test') { batchPolls++; res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'msgbatch_test', processing_status: batchPolls > 1 ? 'ended' : 'in_progress' })); }
+        if (req.url === '/v1/messages/batches/msgbatch_test/results') { res.writeHead(200, { 'content-type': 'application/binary' }); return res.end(batchReqs.map((r) => JSON.stringify({ custom_id: r.custom_id, result: { type: 'succeeded', message: { content: [{ type: 'text', text: answerFor(r.params) }], stop_reason: 'end_turn' } } })).join('\n')); }
         if (!body.stream) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'msg_3', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: answerFor(body) }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 2 } })); }
         res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(sse(answerFor(body)));
       });
@@ -765,8 +770,15 @@ function sse(text) {
     await pC.click('[data-act=sample]');
     await pC.waitForFunction(() => document.getElementById('paste-text').value.length > 1000);
     await pC.click('[data-act=paste]');
-    await pC.waitForFunction(() => document.querySelectorAll('.item').length > 0 && [...document.querySelectorAll('.ico')].every((e) => /🔵|✅/.test(e.textContent)), null, { timeout: 30000 });
-    check(upSeen.some((x) => x.body.output_config?.format?.schema?.properties?.cards), 'conta: bloco gerado pela ponte do servidor');
+    await pC.waitForSelector('#batch-card', { timeout: 15000 });
+    check([...await pC.$$eval('.ico', (e) => e.map((x) => x.textContent))].some((t) => t.includes('☁️')) && batchReqs.length >= 1 && !!batchReqs[0].params.output_config?.format?.schema?.properties?.cards && batchReqs[0].params.model === 'claude-opus-5-5', 'conta: blocos enviados em lote ao servidor (☁️, pode fechar o app)');
+    await pC.click('[data-act=pollnow]'); // ainda processando
+    await pC.waitForTimeout(500);
+    check(!!(await pC.$('#batch-card')), 'conta: lote em processamento continua pendente');
+    await pC.click('[data-act=pollnow]'); // terminou
+    await pC.waitForFunction(() => !document.getElementById('batch-card') && [...document.querySelectorAll('.ico')].every((e) => /🔵|✅/.test(e.textContent)), null, { timeout: 15000 });
+    const bC = await pC.evaluate(async () => { const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; }); const d = req.result; const q = d.transaction('cards').objectStore('cards').getAll(); const out = await new Promise((r) => { q.onsuccess = () => r(q.result.length); }); d.close(); return out; });
+    check(bC > 0, `conta: resultado do lote vira micro-aula, cards (${bC}) e questões`);
     // sincronização pela conta
     await pC.goto('http://localhost:8765/#/settings');
     await pC.waitForSelector('[data-act=syncnow]');

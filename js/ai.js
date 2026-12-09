@@ -215,7 +215,8 @@ const NO_SOURCE = `There is no source document for this block. Write the study u
 // Tamanho típico da resposta de um bloco (caracteres de JSON), para estimar o progresso.
 const EXPECTED_CHARS = { mcq: 14000, tf: 12000, itemset: 18000, essay: 17000 };
 
-export async function generateBlock(block, exam, onProgress) {
+// Pedido de geração de um bloco (o mesmo para a chamada direta e para o lote no servidor).
+function blockRequest(block, exam) {
   const user = block.kind === 'ai'
     ? `${exam.name} — topic: ${topicName(exam, block.topic)}.
 Study unit: "${block.title.replace(/^\d+\.\s*/, '')}".
@@ -232,13 +233,24 @@ ${block.text}
 </source>
 
 ${langInstruction(exam)}`;
-  const { text, usage } = await call({
+  return {
     max_tokens: 32000,
     system: systemFor(exam),
     messages: [{ role: 'user', content: user }],
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: schemaFor(exam) } },
+  };
+}
+
+export async function generateBlock(block, exam, onProgress) {
+  const { text, usage } = await call({
+    ...blockRequest(block, exam),
     onText: onProgress && ((n) => onProgress(Math.min(0.97, n / (EXPECTED_CHARS[exam.format] || 14000)))),
   });
+  return { data: parseBlock(text, exam), usage };
+}
+
+// Converte a resposta da IA nos dados do bloco (filtra questões inválidas e ajusta cada formato).
+export function parseBlock(text, exam) {
   const data = JSON.parse(text);
   const okMcq = (q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length;
   if (exam.format === 'tf') {
@@ -255,7 +267,41 @@ ${langInstruction(exam)}`;
       rubric: (e.rubric || []).map((r) => ({ criterion: String(r.criterion), points: Math.max(0.5, +r.points || 1) })),
     })));
   }
-  return { data, usage };
+  return data;
+}
+
+// ---------- Geração em lotes pelo servidor (Message Batches: metade do preço; não precisa do app aberto) ----------
+async function acctFetch(path, opts = {}) {
+  const s = settings.get();
+  let res;
+  try { res = await fetch(s.acctServer + '/anthropic' + path, { ...opts, headers: { 'X-Session': s.acctToken, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...(opts.headers || {}) }, cache: 'no-store' }); } catch (e) {
+    throw new Error(CONN + detail(e) + '.');
+  }
+  if (!res.ok) { const t = await res.text(); let m = t; try { m = JSON.parse(t).error?.message || JSON.parse(t).erro || t; } catch { /* texto puro */ } throw new Error(`Servidor (${res.status}): ${String(m).slice(0, 200)}`); }
+  return res;
+}
+// items: [{ block, exam }] → id do lote.
+export async function submitBatch(items) {
+  const model = settings.get().model;
+  const res = await acctFetch('/v1/messages/batches', { method: 'POST', body: JSON.stringify({ requests: items.map(({ block, exam }) => ({ custom_id: block.id, params: { model, ...blockRequest(block, exam) } })) }) });
+  return (await res.json()).id;
+}
+// Estado do lote; quando terminou, devolve os resultados: [{ id, text } | { id, error }].
+export async function batchResults(batchId) {
+  const b = await (await acctFetch(`/v1/messages/batches/${encodeURIComponent(batchId)}`)).json();
+  if (b.processing_status !== 'ended') return { ended: false, counts: b.request_counts };
+  const lines = (await (await acctFetch(`/v1/messages/batches/${encodeURIComponent(batchId)}/results`)).text()).split('\n').filter(Boolean);
+  return {
+    ended: true,
+    results: lines.map((l) => {
+      const r = JSON.parse(l);
+      if (r.result?.type !== 'succeeded') return { id: r.custom_id, error: r.result?.error?.error?.message || r.result?.error?.message || r.result?.type || 'erro' };
+      const m = r.result.message;
+      if (m.stop_reason === 'max_tokens') return { id: r.custom_id, error: 'Resposta cortada por tamanho. Tente de novo.' };
+      if (m.stop_reason === 'refusal') return { id: r.custom_id, error: 'O modelo recusou processar este trecho.' };
+      return { id: r.custom_id, text: m.content.filter((c) => c.type === 'text').map((c) => c.text).join('') };
+    }),
+  };
 }
 
 // Correção de dissertativa: compara com a resposta-modelo e pontua cada critério da rubrica.
