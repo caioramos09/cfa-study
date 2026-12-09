@@ -380,14 +380,14 @@ async function viewToday() {
       </section>` : ''}
     ${hello ? '' : `<section class="card session">
       <div class="ready">${ring}<div><b>Prontidão</b><p class="muted small">${anyStudied ? `Estimativa: material estudado × desempenho${calibrated ? ', ajustada pelo último simulado' : '. Faça um simulado para calibrar'}.` : 'Estude o primeiro bloco para começar a medir.'}</p></div></div>
-      <div class="row"><h2>Sessão de hoje</h2><span class="big" title="revisões pendentes">${due.length}</span></div>
+      <div class="row"><h2>Sessão de hoje</h2><span class="big" title="revisões pendentes" aria-label="revisões pendentes">${due.length}</span></div>
       <p class="muted small">${due.length} revisão(ões)${nQ ? ` (${nQ} questão(ões))` : ''} · ${newToday.length} bloco(s) novo(s)${mins ? ` · ~${mins} min` : ''}</p>
       ${exams.length > 1 ? `<label class="check"><input type="checkbox" id="rv-all" data-change="scope" ${reviewAll ? 'checked' : ''}> Incluir revisões de todas as provas</label>` : ''}
       <button class="btn hi wide" data-act="review" ${canStart ? '' : 'disabled'}>${canStart ? 'Começar' : 'Tudo em dia 🎉'}</button>
       ${weak.length ? `<p class="small" style="margin:4px 0 2px"><b>Onde você mais perde pontos</b></p>${weak.map((x) => `<div class="row small"><span>${esc(x.t.name)}</span><span class="muted">${Math.round(x.m * 100)}%</span></div><div class="bar"><i style="width:${Math.round(x.m * 100)}%;${x.m < 0.5 ? 'background:var(--bad)' : ''}"></i></div>`).join('')}` : ''}
     </section>`}
     <section class="card">
-      <div class="row"><h2>Blocos novos</h2><span class="muted">${studiedToday}/${exam.newBlocksPerDay} hoje</span></div>
+      <div class="row"><h2>Próximos blocos</h2><span class="muted small">${studiedToday} de ${exam.newBlocksPerDay} hoje</span></div>
       ${plan}
       ${next.length ? next.map((b) => blockRow(b)).join('') : `<p class="muted small">${pendingGen ? `${pendingGen} bloco(s) aguardando geração na Biblioteca.` : 'Nenhum bloco pronto. Envie material na Biblioteca.'}</p>`}
     </section>
@@ -418,6 +418,8 @@ function blockRow(b) { // b.why: motivo da sugestão (só na tela Hoje)
 
 // ---------- BIBLIOTECA ----------
 let libMode = '';   // painel aberto: '' | 'paste' | 'ai'
+let addOpen = false; // "Adicionar conteúdo" aberto pelo usuário nesta sessão
+document.addEventListener('toggle', (e) => { if (e.target.id === 'addbox') addOpen = e.target.open; }, true);
 let libTopic = '';  // última matéria escolhida
 const libPanel = () => {
   if (libMode === 'paste') return `<div class="panel">
@@ -448,8 +450,8 @@ async function viewLibrary() {
   render(`
     <header class="top"><h1>Biblioteca</h1><span class="chip">${esc(exam.name)}</span></header>
     ${genCard()}
-    <section class="card">
-      <h2>Adicionar conteúdo</h2>
+    <details class="card addbox" id="addbox" ${addOpen || !docs.length || libMode ? 'open' : ''}>
+      <summary>＋ Adicionar conteúdo</summary>
       <label class="lbl">1. Matéria</label>
       <select id="up-topic" data-change="topic">${exam.topics.length > 1 ? `<option value="${AUTO}" ${!libTopic || libTopic === AUTO ? 'selected' : ''}>🔎 Detectar pelo conteúdo de cada bloco</option>` : ''}${topicOptions(libTopic)}</select>
       <label class="lbl">2. Como?</label>
@@ -463,7 +465,7 @@ async function viewLibrary() {
       </div>
       <div id="up-panel">${libPanel()}</div>
       <div id="up-status"></div>
-    </section>
+    </details>
     ${pendingAll ? `<section class="card"><p class="small">${pendingAll} bloco(s) sem conteúdo gerado.</p>${!aiReady() ? '<p class="warn small">⚠️ Falta entrar na conta ou colocar a chave da API neste app (cada app/navegador guarda a sua). Veja Ajustes.</p>' : ''}<button class="btn" data-act="genall">Gerar todos</button></section>` : ''}
     ${docs.map((d) => {
       const bs = (byDoc[d.id] || []).sort((a, b) => a.order - b.order);
@@ -603,7 +605,6 @@ async function viewBlock(id) {
   if (b.status !== 'ready') {
     render(`
       <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
-      ${topicPicker(b)}
       <section class="card">
         ${b.status === 'error' ? `<p class="warn">⚠️ ${esc(b.error)}</p>` : ''}
         ${b.status === 'generating' ? `<p id="gen-status" class="small">${genStatusText()}</p><div class="bar"><i id="gen-bar" style="width:${Math.round(queue.pct * 100)}%"></i></div><p class="muted small">Mantenha o app aberto e a tela ligada.</p>`
@@ -611,7 +612,7 @@ async function viewBlock(id) {
           : `${!aiReady() ? '<p class="warn small">⚠️ Falta entrar na conta ou colocar a chave da API neste app. Veja Ajustes.</p>' : ''}<button class="btn primary" data-act="gen">Gerar micro-aula, cards e questões</button>`}
         <button class="btn" data-act="read">${b.studiedAt ? 'Lido ✅' : 'Marcar como lido (sem IA)'}</button>
       </section>
-      ${editorSection(ed)}
+      ${manageBox(b, ed, false)}
       <section class="card"><h2>${b.kind === 'ai' ? 'Escopo (sem material)' : 'Texto original'}</h2><div class="src">${nl(b.text)}</div></section>
     `, {
       back: () => history.back(),
@@ -721,11 +722,9 @@ async function viewBlock(id) {
     }
     render(`
       <header class="top"><button class="back" data-act="back">‹</button><h1 class="sm">${esc(b.title)}</h1></header>
-      ${topicPicker(b)}
       ${progress}${body}
       ${step !== 'done' ? `<button class="btn primary wide" data-act="next">${nextLabel}</button>` : ''}
-      ${step === 'lesson' ? editorSection(ed) : ''}
-      ${step === 'lesson' ? '<button class="btn small wide" data-act="regen">Gerar de novo com IA</button>' : ''}
+      ${step === 'lesson' ? manageBox(b, ed, true) : ''}
     `, {
       back: () => history.back(),
       settopic: (el) => setBlockTopic(b, el.value),
@@ -834,6 +833,12 @@ const qsInner = (ed) => `<summary>Questões (${ed.qs.length})</summary>
   <p class="muted small">Exclua questões mal formuladas ou com gabarito errado.</p>
   ${ed.qs.map((q) => `<div class="mini">${esc(q.stem.slice(0, 200))}${q.stem.length > 200 ? '…' : ''}
     <div class="row"><span class="muted small">Resposta: ${ansName(q)}</span><button class="btn small danger" data-act="delq" data-id="${esc(q.id)}">Excluir</button></div></div>`).join('')}`;
+
+// "Gerenciar bloco": matéria, cards, questões e gerar de novo, juntos e recolhidos no fim da tela.
+let manageOpen = false;
+document.addEventListener('toggle', (e) => { if (e.target.id === 'manage') manageOpen = e.target.open; }, true);
+const manageBox = (b, ed, regen) => `<details class="card manage" id="manage" ${manageOpen ? 'open' : ''}><summary>Gerenciar bloco</summary>
+  ${topicPicker(b)}${editorSection(ed)}${regen ? '<button class="btn small" data-act="regen">Gerar de novo com IA</button>' : ''}</details>`;
 
 function editorSection(ed) {
   return `<details class="card" id="ed-cards">${cardsInner(ed)}</details>${ed.qs ? `<details class="card" id="ed-qs">${qsInner(ed)}</details>` : ''}`;
@@ -1209,6 +1214,11 @@ async function viewProgress() {
   });
   const max = Math.max(1, ...last14);
   const pct = (x) => (x === null ? '–' : Math.round(100 * x) + '%');
+  const topicRow = (r) => `<div class="topic">
+        <div class="row"><b class="small">${esc(r.name)}</b><span class="muted small">${r.w}%</span></div>
+        <div class="bar"><i style="width:${r.total ? 100 * r.studied / r.total : 0}%"></i></div>
+        <div class="row muted small"><span>${r.studied}/${r.total} blocos</span><span>Retenção ${pct(r.ret)}</span><span>Acerto ${pct(r.acc)}</span></div>
+      </div>`;
   render(`
     <header class="top"><h1>Progresso</h1><span class="chip">${esc(exam.name)}</span></header>
     <section class="card stats">
@@ -1222,11 +1232,8 @@ async function viewProgress() {
     <section class="card"><h3>Atividade: 14 dias</h3><div class="spark">${last14.map((v) => `<i style="height:${Math.max(4, 100 * v / max)}%" title="${v}"></i>`).join('')}</div></section>
     <section class="card"><h3>Por matéria</h3>
       <p class="muted small">Peso na prova · cobertura · retenção estimada (FSRS) · acerto em questões</p>
-      ${rows.map((r) => `<div class="topic">
-        <div class="row"><b class="small">${esc(r.name)}</b><span class="muted small">${r.w}%</span></div>
-        <div class="bar"><i style="width:${r.total ? 100 * r.studied / r.total : 0}%"></i></div>
-        <div class="row muted small"><span>${r.studied}/${r.total} blocos</span><span>Retenção ${pct(r.ret)}</span><span>Acerto ${pct(r.acc)}</span></div>
-      </div>`).join('')}
+      ${rows.filter((r) => r.total).map(topicRow).join('') || '<p class="muted small">Nenhum material ainda.</p>'}
+      ${rows.some((r) => !r.total) ? `<details class="more"><summary>${rows.filter((r) => !r.total).length} matéria(s) ainda sem material</summary>${rows.filter((r) => !r.total).map(topicRow).join('')}</details>` : ''}
     </section>
   `, { open: (el) => go('#/block/' + el.dataset.id) });
 }
@@ -1286,6 +1293,8 @@ const acctEmailStep = (box, email = '') => {
 
 // ---------- AJUSTES ----------
 let diagText = '';
+let advOpen = false; // "Avançado" aberto/fechado durante a sessão
+document.addEventListener('toggle', (e) => { if (e.target.id === 'adv') advOpen = e.target.open; }, true);
 const BACKUP_DAYS = 7;
 const daysSince = (ts) => Math.floor((Date.now() - ts) / DAY);
 const backupLabel = (ts) => (ts ? `${new Date(ts).toLocaleDateString('pt-BR')} (${daysSince(ts) === 0 ? 'hoje' : `há ${daysSince(ts)} dia(s)`})` : 'nunca');
@@ -1300,68 +1309,63 @@ async function viewSettings() {
     <section class="card" id="acct">
       <h2>Conta</h2>
       ${s.acctToken ? `<p>Conectado como <b>${esc(s.acctEmail)}</b>${s.acctAdmin ? ' (administrador)' : ''}.</p>
-        <p class="muted small">A IA usa a chave do servidor: este aparelho não precisa de chave. Seus dados sincronizam pela conta. <span id="acct-use"></span></p>
-        <button class="btn small" data-act="logout">Sair</button>`
-      : `<p class="muted small">Com conta, a IA roda pela chave do servidor (ninguém precisa de chave no aparelho) e os dados sincronizam entre iPhone e Mac.</p>
+        <p class="muted small">A IA usa a chave do servidor e seus dados sincronizam pela conta. <span id="acct-use"></span></p>
+        <p class="small" id="sy-status">Sincronização: ${syncLabel()}</p>
+        <div class="row gap"><button class="btn" data-act="syncnow">Sincronizar agora</button><button class="btn small" data-act="logout">Sair</button></div>`
+      : `<p class="muted small">Com conta, a IA roda pelo servidor (sem chave no aparelho), gera com o app fechado e seus dados ficam iguais no iPhone e no Mac.</p>
         <label class="lbl">Servidor</label>
         <input id="ac-srv" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/servidor/api.php" value="${esc(s.acctServer || defaultApiUrl())}">
         <div id="ac-step"><button class="btn" data-act="acstart">Continuar</button></div>`}
     </section>
     <section class="card">
-      <h2>IA (Claude)</h2>
-      <label class="lbl">Chave da API${s.acctToken ? ' (não precisa: você está na conta)' : ' (sem conta)'}</label>
-      <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(s.apiKey)}">
-      <p class="muted small">Crie em console.anthropic.com → API Keys. Fica salva só neste aparelho.</p>
-      <label class="lbl">Modelo</label>
-      <select id="s-model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <div class="row gap"><button class="btn" data-act="test">Testar chave</button><button class="btn" data-act="diag">Diagnóstico da API</button></div>
-      <button class="btn small" data-act="longtest">Teste de geração completa (~1-2 min, ~US$ 0,05)</button>
-      <div id="diag"></div>
-    </section>
-    <button class="btn primary wide" data-act="save">Salvar</button>
-    <section class="card">
-      <h2>Prova ativa</h2>
+      <h2>Prova</h2>
       ${exam ? `${examPicker()}
       <p class="muted small">${exam.topics.length} matérias · ${fmtLabel(exam)} · ${exam.secsPerQ} s/questão${exam.examDate ? ` · prova em ${esc(new Date(exam.examDate + 'T12:00:00').toLocaleDateString('pt-BR'))}` : ''}</p>
       <div class="row gap"><button class="btn" data-act="editexam">Editar prova</button><button class="btn" data-act="newexam">Nova prova</button></div>`
       : '<button class="btn" data-act="newexam">Criar prova</button>'}
-      <p class="muted small">Idioma do conteúdo, data da prova, blocos por dia e formato das questões são definidos em cada prova.</p>
     </section>
     <section class="card">
-      <h2>Sincronização entre aparelhos</h2>
-      <p class="muted small">Mantém iPhone e Mac com os mesmos dados, usando o arquivo <b>sync.php</b> no seu servidor (ex.: Hostinger). A chave da API não é enviada.</p>
-      ${s.acctToken ? `<p class="small">Ativa pela sua conta (${esc(s.acctEmail)}).</p><button class="btn" data-act="syncnow">Sincronizar agora</button>` : `
+      <h2>IA</h2>
+      <label class="lbl">Modelo</label>
+      <select id="s-model">${MODELS.map(([id, l]) => `<option value="${id}" ${id === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      ${s.acctToken ? '' : `<label class="lbl">Chave da API (só sem conta)</label>
+      <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(s.apiKey)}">
+      <p class="muted small">Crie em console.anthropic.com → API Keys. Fica salva só neste aparelho.</p>`}
+      <button class="btn" data-act="save">Salvar</button>
+    </section>
+    <section class="card">
+      <h2>Lembrete diário</h2>
+      <div class="row gap"><input id="rm-time" type="time" value="${esc(s.reminderTime || '20:00')}" style="max-width:9em"><button class="btn" data-act="ics">Adicionar ao Calendário</button></div>
+      <p class="muted small">Cria um evento diário no Calendário, com alerta no horário.</p>
+    </section>
+    <section class="card">
+      <h2>Dados</h2>
+      <p class="small">Último backup: <b id="bk-last">${backupLabel(s.lastBackup)}</b> · ${persisted ? 'armazenamento protegido' : 'armazenamento não protegido (instale na Tela de Início)'}${est ? ` · ${(est.usage / 1048576).toFixed(1)} MB` : ''}</p>
+      <div class="row gap"><button class="btn" data-act="export">Exportar backup</button>
+      <label class="btn file">Importar<input type="file" accept=".json,application/json" data-change="import" hidden></label></div>
+    </section>
+    <details class="card adv" id="adv" ${advOpen ? 'open' : ''}>
+      <summary>Avançado e diagnóstico</summary>
+      <h3>Testar a IA</h3>
+      <div class="row gap"><button class="btn small" data-act="test">Testar chave</button><button class="btn small" data-act="diag">Diagnóstico da API</button><button class="btn small" data-act="longtest">Teste de geração completa (~US$ 0,05)</button></div>
+      <div id="diag"></div>
+      ${s.acctToken ? '' : `<h3>Sincronização sem conta (sync.php)</h3>
       <label class="lbl">Endereço do sync.php</label>
       <input id="sy-url" type="url" inputmode="url" autocomplete="off" placeholder="https://seudominio.com/estudos/sync.php" value="${esc(s.syncUrl || defaultSyncUrl())}">
       <label class="lbl">Senha (na primeira vez, a que você digitar vira a senha do servidor; 16+ caracteres)</label>
       <input id="sy-token" type="password" autocomplete="off" value="${esc(s.syncToken || '')}">
-      <div class="row gap"><button class="btn" data-act="syncsave">Salvar e sincronizar</button>${s.syncUrl ? '<button class="btn small" data-act="syncoff">Desativar</button>' : ''}</div>
-      `}
-      <p class="small" id="sy-status">Sincronização: ${syncLabel()}</p>
-    </section>
-    <section class="card">
-      <h2>Dados</h2>
-      <p class="small">Armazenamento: ${persisted ? '🔒 protegido' : '⚠️ não protegido (instale na Tela de Início)'}${est ? ` · ${(est.usage / 1048576).toFixed(1)} MB usados` : ''}</p>
-      <p class="small">Último backup: <b id="bk-last">${backupLabel(s.lastBackup)}</b></p>
-      <p class="muted small">Os dados ficam só neste aparelho. Faça backup de vez em quando (salve no iCloud Drive).</p>
-      <div class="row gap"><button class="btn" data-act="export">Exportar backup</button>
-      <label class="btn file">Importar<input type="file" accept=".json,application/json" data-change="import" hidden></label></div>
-      <button class="btn small danger" data-act="wipe">Apagar tudo</button>
-    </section>
-    <section class="card">
-      <h2>Lembrete diário</h2>
-      <label class="lbl">Horário</label>
-      <input id="rm-time" type="time" value="${esc(s.reminderTime || '20:00')}">
-      <button class="btn" data-act="ics">Adicionar lembrete ao calendário</button>
-      <p class="muted small">Cria um evento diário no Calendário do iPhone, com alerta no horário escolhido. Notificação do próprio app exigiria um servidor (ver Fase 4 no roadmap).</p>
-    </section>
-    ${ver ? `<p class="muted small center" id="app-version">Versão do app: ${esc(ver.replace('estudos-', ''))}</p>` : ''}
-    <section class="card"><h2>Instalar no iPhone</h2><p class="small">No Safari: botão Compartilhar → <b>Adicionar à Tela de Início</b>. Assim o app abre em tela cheia, funciona offline e o iOS não apaga seus dados.</p>
-      <p class="muted small">O app instalado guarda os dados separado do Safari. Para levar o que você já fez: exporte o backup no Safari e importe no app (a chave da API precisa ser colocada de novo).</p></section>
+      <div class="row gap"><button class="btn small" data-act="syncsave">Salvar e sincronizar</button>${s.syncUrl ? '<button class="btn small" data-act="syncoff">Desativar</button>' : ''}</div>
+      <p class="small" id="sy-status">Sincronização: ${syncLabel()}</p>`}
+      <h3>Instalar no iPhone</h3>
+      <p class="small">No Safari: Compartilhar → <b>Adicionar à Tela de Início</b>. O app instalado guarda os dados separado do Safari: para levar o que já fez, exporte o backup e importe no app.</p>
+      <h3>Apagar</h3>
+      <button class="btn small danger" data-act="wipe">Apagar tudo deste aparelho</button>
+      ${ver ? `<p class="muted small" id="app-version">Versão do app: ${esc(ver.replace('estudos-', ''))}</p>` : ''}
+    </details>
   `, {
     save: () => {
       settings.set({
-        apiKey: document.getElementById('s-key').value.trim(),
+        ...(document.getElementById('s-key') ? { apiKey: document.getElementById('s-key').value.trim() } : {}),
         model: document.getElementById('s-model').value,
       });
       toast('Salvo.');

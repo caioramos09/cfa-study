@@ -90,6 +90,10 @@ function sse(text) {
     const put = (st, rows) => new Promise((r) => { const t = d.transaction(st, 'readwrite'); for (const x of rows) t.objectStore(st).put(x); t.oncomplete = r; });
     try { return await (0, eval)(src)(all, put, a); } finally { d.close(); }
   }, [fn.toString(), arg]);
+  // Recolhíveis da revisão de UX: abre se estiver fechado.
+  const openD = async (pg, id) => { if (await pg.$(`#${id}:not([open])`)) await pg.click(`#${id} > summary`); };
+  const openAdv = (pg) => openD(pg, 'adv');
+  const openAdd = async (pg) => { await pg.waitForSelector('#addbox'); await openD(pg, 'addbox'); };
   const dueAllNow = () => idb(async (all, put) => put('cards', (await all('cards')).filter((c) => c.active).map((c) => ({ ...c, due: Date.now() - 1000 }))));
 
   // ---- 1. Dados antigos (versão 1, sem provas) ----
@@ -132,24 +136,24 @@ function sse(text) {
   await page.waitForSelector('#s-key');
   check((await page.inputValue('#s-key')) === 'sk-ant-test', 'chave da API preservada');
   // Diagnóstico da API
-  await page.click('[data-act=diag]');
+  await openAdv(page); await page.click('[data-act=diag]');
   await page.waitForSelector('[data-act=copydiag]', { timeout: 30000 });
   let diag = await page.textContent('#diag');
   check((diag.match(/✅/g) || []).length === 5 && diag.includes('Formato de bloco da prova ativa'), 'diagnóstico da API: 5 etapas ok');
   const diagBodies = apiBodies.slice(-5).map((x) => x.body);
   check(diagBodies.some((b) => b.fallbacks === 'default') && diagBodies.some((b) => b.output_config?.format?.schema?.properties?.item_sets) && diagBodies.some((b) => !b.stream), 'diagnóstico cobre chamada simples, fallbacks e schema da prova');
   failFallback = true; expect400 = true;
-  await page.click('[data-act=diag]');
+  await openAdv(page); await page.click('[data-act=diag]');
   await page.waitForSelector('[data-act=copydiag]', { timeout: 60000 });
   diag = await page.textContent('#diag');
   failFallback = false; await page.waitForTimeout(300); expect400 = false;
   check(/❌ 3\. Troca automática/.test(diag) && diag.includes('fallbacks: unexpected field') && /✅ 2\. Resposta em streaming/.test(diag), 'diagnóstico aponta a etapa que falha, com o detalhe da API');
   await page.screenshot({ path: path.join(OUT, '1b-diag.png'), fullPage: true });
-  await page.click('[data-act=longtest]');
+  await openAdv(page); await page.click('[data-act=longtest]');
   await page.waitForFunction(() => /✅ Gerou|❌/.test(document.getElementById('diag').textContent), null, { timeout: 30000 });
   check((await page.textContent('#diag')).includes('✅ Gerou em'), 'teste de geração completa em Ajustes');
   await page.click('[data-act=save]');
-  await page.click('[data-act=test]');
+  await openAdv(page); await page.click('[data-act=test]');
   await page.waitForTimeout(1000);
   console.log('toast after test:', await page.textContent('#toast'));
 
@@ -189,7 +193,7 @@ function sse(text) {
   };
   const upload = async (topic) => {
     await page.click('#nav a[data-tab=library]');
-    await page.waitForSelector('#up-topic');
+    await page.waitForSelector('#addbox'); await openAdd(page);
     await page.selectOption('#up-topic', topic);
     await page.setInputFiles('#up-file', path.join(OUT, 'sample.pdf'));
     await page.waitForFunction(() => document.querySelectorAll('.item').length > 0 && ![...document.querySelectorAll('.ico')].some((e) => /⏳|⚙️|⚪/.test(e.textContent)), null, { timeout: 30000 });
@@ -197,7 +201,7 @@ function sse(text) {
   };
 
   await page.click('#nav a[data-tab=library]');
-  await page.waitForSelector('#up-topic');
+  await page.waitForSelector('#addbox'); await openAdd(page);
   check((await page.$$('.choice')).length === 3, 'Biblioteca: 3 opções claras (arquivo, colar, IA)');
   await page.screenshot({ path: path.join(OUT, '2a-library-choices.png') });
   // Aviso ao enviar um sumário (recusado no diálogo)
@@ -220,7 +224,8 @@ function sse(text) {
   await page.click('#nav a[data-tab=library]');
   await page.waitForSelector('.item');
   await page.click('.item');
-  await page.waitForSelector('#ed-cards');
+  await page.waitForSelector('#manage');
+  await openD(page, 'manage');
   const blockId = await page.evaluate(() => location.hash.split('/')[2]);
   await page.click('#ed-cards summary');
   await page.locator('#ed-cards [data-act=editcard]').first().click();
@@ -371,7 +376,7 @@ function sse(text) {
   const oab = (await idb(async (all) => all('exams'))).find((e) => e.name === 'OAB 1ª fase');
   check(oab.topics.length === 2 && oab.topics[1].code === 'DP' && oab.topics[1].weight === 40 && oab.options === 4 && oab.secsPerQ === 180, 'matérias e formato salvos (código gerado: DP)');
   await page.click('#nav a[data-tab=library]');
-  await page.waitForSelector('#up-topic');
+  await page.waitForSelector('#addbox'); await openAdd(page);
   check((await page.$$('details > summary > b')).length === 0, 'Biblioteca filtra pela prova ativa (vazia)');
   await upload('CIV');
   const oabOpts = await studyFirst('10-oab');
@@ -385,7 +390,7 @@ function sse(text) {
 
   // Gerar sem material (a IA planeja e escreve os blocos)
   await page.click('#nav a[data-tab=library]');
-  await page.waitForSelector('#up-topic');
+  await page.waitForSelector('#addbox'); await openAdd(page);
   await page.selectOption('#up-topic', 'DP');
   await page.click('[data-act=mode][data-m=ai]');
   await page.fill('#ns-focus', 'Teoria do crime');
@@ -469,7 +474,7 @@ function sse(text) {
   await page.uncheck('#rv-all');
   await page.screenshot({ path: path.join(OUT, '12-today-multi.png'), fullPage: true });
   await page.click('#nav a[data-tab=library]');
-  await page.waitForSelector('#up-topic');
+  await page.waitForSelector('#addbox'); await openAdd(page);
   check((await page.$$('details > summary > b')).length === 2 && !(await page.textContent('main')).includes('Direito'), 'troca de prova: Biblioteca mostra só o CFA');
   await page.click('#nav a[data-tab=progress]');
   await page.waitForSelector('.stats');
@@ -541,7 +546,7 @@ function sse(text) {
   check((await p2.$eval('.exam-pick', (e) => e.selectedOptions[0].textContent)) === 'CFA Level I', 'modelo CFA Level I criado');
   check((await p2.title()) === 'Estudos', 'título do app: Estudos');
   await p2.click('#nav a[data-tab=library]');
-  await p2.waitForSelector('#up-topic');
+  await p2.waitForSelector('#addbox'); await openAdd(p2);
   await p2.click('[data-act=mode][data-m=paste]');
   await p2.click('[data-act=sample]');
   await p2.waitForFunction(() => document.getElementById('paste-text').value.length > 1000);
@@ -636,11 +641,11 @@ function sse(text) {
     const clearToast = (pg) => pg.evaluate(() => { document.getElementById('toast').textContent = ''; });
     const setupSync = async (pg, token = SENHA) => {
       await pg.goto('http://localhost:8765/#/settings');
-      await pg.waitForSelector('#sy-url');
+      await pg.waitForSelector('#adv'); await openAdv(pg);
       await pg.fill('#sy-url', URL_SYNC);
       await pg.fill('#sy-token', token);
       await clearToast(pg);
-      await pg.click('[data-act=syncsave]');
+      await openAdv(pg); await pg.click('[data-act=syncsave]');
     };
     const examNames = (pg) => pg.evaluate(async () => {
       const req = indexedDB.open('cfa-study'); await new Promise((r) => { req.onsuccess = r; });
@@ -684,31 +689,31 @@ function sse(text) {
     await pB.click('[data-act=save]');
     await pB.waitForSelector('.exam-pick');
     await pB.goto('http://localhost:8765/#/settings');
-    await pB.waitForSelector('#sy-url');
+    await pB.waitForSelector('#adv'); await openAdv(pB);
     await clearToast(pB);
-    await pB.click('[data-act=syncsave]');
+    await openAdv(pB); await pB.click('[data-act=syncsave]');
     await pB.waitForFunction(() => /Enviado para a nuvem/.test(document.getElementById('toast').textContent));
     await page.goto('http://localhost:8765/#/settings');
-    await page.waitForSelector('#sy-url');
+    await page.waitForSelector('#adv'); await openAdv(page);
     await clearToast(page);
-    await page.click('[data-act=syncsave]');
+    await openAdv(page); await page.click('[data-act=syncsave]');
     await page.waitForFunction(() => /Dados atualizados da nuvem/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
     check((await examNames(page)).includes('Prova criada no B'), 'mudança feita no B chega ao A');
     // conflito: os dois mudam; A pergunta e escolhe a nuvem
     await pB.evaluate(() => localStorage.setItem('estudos-changed', String(Date.now() + 1000)));
     await clearToast(pB);
-    await pB.click('[data-act=syncsave]');
+    await openAdv(pB); await pB.click('[data-act=syncsave]');
     await pB.waitForFunction(() => /Enviado para a nuvem/.test(document.getElementById('toast').textContent));
     await page.evaluate(() => localStorage.setItem('estudos-changed', String(Date.now() + 1000)));
     let conflictMsg = '';
     page.removeAllListeners('dialog');
     page.on('dialog', (d) => { if (d.message().includes('mudanças diferentes')) conflictMsg = d.message(); d.accept(); });
     await clearToast(page);
-    await page.click('[data-act=syncsave]');
+    await openAdv(page); await page.click('[data-act=syncsave]');
     await page.waitForFunction(() => /Dados atualizados da nuvem/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
     check(conflictMsg.includes('NUVEM') && conflictMsg.includes('ESTE aparelho'), 'conflito: pergunta qual versão manter');
     check((await page.inputValue('#s-key')) === 'sk-ant-test', 'sincronizar não apaga a chave da API do aparelho');
-    await page.click('[data-act=syncoff]'); // desliga antes de parar o servidor de teste
+    await openAdv(page); await page.click('[data-act=syncoff]'); // desliga antes de parar o servidor de teste
     await pB.evaluate(() => { const s = JSON.parse(localStorage.getItem('cfa-settings')); s.syncUrl = ''; localStorage.setItem('cfa-settings', JSON.stringify(s)); });
     await ctxB.close();
     php.kill();
@@ -755,7 +760,7 @@ function sse(text) {
     await pC.waitForFunction(() => /Uso da IA hoje/.test(document.getElementById('acct-use')?.textContent || ''));
     const stC = await pC.evaluate(() => JSON.parse(localStorage.getItem('cfa-settings')));
     check(!!stC.acctToken && !stC.apiKey && stC.acctAdmin === true, 'conta: entrou por código, sem chave da API no aparelho (administrador)');
-    await pC.click('[data-act=diag]');
+    await openAdv(pC); await pC.click('[data-act=diag]');
     await pC.waitForSelector('[data-act=copydiag]', { timeout: 30000 });
     const dC = await pC.textContent('#diag');
     check((dC.match(/✅/g) || []).length >= 4 && upSeen.length >= 4 && upSeen.every((x) => x.key === 'sk-ant-SERVIDOR'), 'conta: a IA passa pelo servidor com a chave dele (diagnóstico ok)');
@@ -803,7 +808,7 @@ function sse(text) {
   await page.click('#nav a[data-tab=settings]');
   await page.waitForSelector('#s-key');
   await page.goto('http://localhost:8765/#/settings');
-  await page.waitForSelector('#app-version');
+  await page.waitForSelector('#app-version', { state: 'attached' });
   check((await page.textContent('#app-version')) === 'Versão do app: ' + sw.split(' ')[0].replace('estudos-', ''), `Ajustes mostra a versão (${await page.textContent('#app-version')})`);
   console.log('api calls:', apiBodies.length);
   console.log('ERRORS:', errors);
