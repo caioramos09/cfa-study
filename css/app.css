@@ -154,3 +154,18 @@ details.sub { margin: 10px 0; }
 #toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: .9rem; max-width: 90vw; opacity: 0; pointer-events: none; transition: .25s; z-index: 20; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* v2.1: chips de status, partes do tópico, anotações */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { font-size: .72rem; font-weight: 600; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); background: var(--bg); }
+.chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+.chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.chip.off { opacity: .6; border-style: dashed; }
+.chip.run { color: var(--accent); }
+.parts { padding: 4px 16px; }
+.part { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.part:last-of-type { border-bottom: 0; }
+.ptxt { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pact { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.card.note { display: block; color: var(--ink); text-decoration: none; }
+.card.note p { margin: 6px 0 0; white-space: normal; }

@@ -35,7 +35,8 @@ function answerFor(body) {
   if (sc.properties.ok) return { ok: true };
   if (sc.properties.topics) return { topics: ['Gramática', 'Lógica', 'Retórica'] };
   if (sc.properties.sections) return lesson;
-  if (sc.properties.micros) return drill(+((body.system.match(/exactly (\d) "options"/) || [])[1] || 4));
+  if (sc.properties.micros) return { micros: drill(4).micros };
+  if (sc.properties.questions) return { questions: drill(+((body.system.match(/exactly (\d) "options"/) || [])[1] || 4)).questions };
   return {};
 }
 function sse(text) {
@@ -118,23 +119,42 @@ function sse(text) {
   check((await page.$$('.trow')).length === 6 && !(await page.textContent('main')).includes('Quantitative'), 'curso CFP mostra só os tópicos dele');
   await page.screenshot({ path: path.join(OUT, 'v2-2-aulas.png'), fullPage: true });
 
-  // ---- 4. Gerar e ler uma aula ----
+  // ---- 4. Gerar cada parte separadamente, anotações e leitura ----
+  check((await page.textContent('[data-act=bulk][data-k=micros]')).includes('(6)'), 'botão para gerar micro-aulas de todos os tópicos');
   await page.click('.trow');
-  await page.waitForSelector('#t-src');
+  await page.waitForSelector('.parts');
+  await page.click('details.sub summary');
   await page.fill('#t-src', 'Material: valor presente e taxa de desconto. '.repeat(20));
-  await page.click('[data-act=gen]');
-  await page.waitForSelector('article.lesson', { timeout: 20000 });
+  await page.click('[data-act=gen][data-k=micros]');
+  await page.waitForSelector('.parts a[href^="#/micro/"]', { timeout: 20000 });
+  check(!bodies.some((b) => b.body.output_config.format.schema.properties.sections) && !!(await page.$('[data-act=gen][data-k=lesson]')) && !(await page.$('.parts a[href^="#/ler/"]')), 'gera só as micro-aulas, sem a aula');
+  const microReq = bodies.find((b) => b.body.output_config.format.schema.properties.micros);
+  check(microReq.body.messages[0].content.includes('<source') && !microReq.body.output_config.format.schema.properties.questions, 'micro-aulas usam o material e vêm num pedido próprio');
+  await page.fill('#t-notes', 'Lembrar: PV cai quando a taxa sobe.');
+  await page.waitForFunction(() => document.getElementById('notes-st')?.textContent.includes('Salvo'));
+  await page.click('[data-act=genmissing]');
+  await page.waitForSelector('.parts a[href^="#/ler/"]', { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector('.parts')?.textContent.includes('questões para os simulados'), null, { timeout: 20000 });
+  check((await page.inputValue('#t-notes')).includes('PV cai'), 'anotação salva e mantida após gerar');
+  const qReq = bodies.find((b) => b.body.output_config.format.schema.properties.questions);
+  check(qReq.body.system.includes('exactly 4 "options"'), 'questões com o nº de alternativas do curso (4 no CFP)');
+  await page.screenshot({ path: path.join(OUT, 'v2-3-topico.png'), fullPage: true });
+  await page.click('.parts a[href^="#/ler/"]');
+  await page.waitForSelector('article.lesson');
   const art = await page.textContent('article.lesson');
   check(art.includes('A ideia central') && art.includes('Para levar') && art.includes('Erros comuns') && !!(await page.$('nav.toc')), 'aula completa com seções, sumário, pontos-chave e erros comuns');
   check((await page.$$('article .katex')).length >= 2 && !(await page.$('article img')) && (await page.$$eval('article b', (e) => e.map((x) => x.textContent))).includes('taxa de desconto'), 'fórmulas desenhadas, negrito permitido e HTML da IA escapado');
   const lessonReq = bodies.find((b) => b.body.output_config.format.schema.properties.sections);
   check(lessonReq.body.messages[0].content.includes('<source') && lessonReq.body.messages[0].content.includes('Brazilian Portuguese') && lessonReq.body.fallbacks === 'default', 'pedido da aula leva o material, o idioma e a troca automática de modelo');
-  const drillReq = bodies.find((b) => b.body.output_config.format.schema.properties.micros);
-  check(drillReq.body.system.includes('exactly 4 "options"'), 'questões com o nº de alternativas do curso (4 no CFP)');
-  await page.screenshot({ path: path.join(OUT, 'v2-3-aula.png'), fullPage: true });
   await page.click('[data-act=read]');
   await page.waitForFunction(() => document.querySelector('.done')?.textContent.includes('Lida em'));
   check(true, 'marcar aula como lida');
+  await page.goto('http://localhost:8765/#/notas');
+  await waitTitle('Minhas anotações');
+  check((await page.textContent('main')).includes('PV cai quando a taxa sobe'), 'página com todas as anotações do curso');
+  await page.goto('http://localhost:8765/#/aulas');
+  await page.waitForSelector('.chips');
+  check((await page.textContent('.topics li')).includes('3 micro-aulas') && (await page.textContent('[data-act=bulk][data-k=micros]')).includes('(5)'), 'lista mostra o que cada tópico já tem');
 
   // ---- 5. Micro-aulas: pergunta → resposta → nota ----
   await page.click('#tabs a[data-tab=micro]');
@@ -167,6 +187,9 @@ function sse(text) {
   }
   await page.waitForSelector('.hero .big');
   check((await page.textContent('.hero .big')).trim() === '60%' && (await page.$$('details.corr')).length === 5, 'simulado: nota, por tópico e correção');
+  await page.click('#tabs a[data-tab=sim]');
+  await waitTitle('Simulados');
+  check((await page.textContent('label:has(#s-wrong)')).includes('(2)'), 'opção "só as que errei" com as 2 erradas');
 
   // ---- 7. Progresso ----
   await page.click('#tabs a[data-tab=prog]');
@@ -180,7 +203,7 @@ function sse(text) {
   await page.click('#tabs a[data-tab=aulas]');
   await waitTitle('CFA Level II');
   const cfa = await page.textContent('main');
-  check(cfa.includes('Quantitative Methods') && !cfa.includes('Planejamento') && cfa.includes('0 aula(s) pronta(s)'), 'CFA Level II tem só os tópicos e o progresso dele');
+  check(cfa.includes('Quantitative Methods') && !cfa.includes('Planejamento') && cfa.includes('0 aula(s)'), 'CFA Level II tem só os tópicos e o progresso dele');
   await page.click('#tabs a[data-tab=micro]');
   await waitTitle('Micro-aulas');
   check((await page.textContent('.hero .big')).trim() === '0', 'micro-aulas do CFP não aparecem no CFA');
@@ -190,11 +213,11 @@ function sse(text) {
   await waitTitle('CFA Level II');
   failNext = 4; expect401 = true;
   await page.click('.trow');
-  await page.waitForSelector('[data-act=gen]');
-  await page.click('[data-act=gen]');
-  await page.waitForSelector('.card.warn', { timeout: 20000 });
+  await page.waitForSelector('[data-act=gen][data-k=lesson]');
+  await page.click('[data-act=gen][data-k=lesson]');
+  await page.waitForSelector('.part .st.bad', { timeout: 20000 });
   expect401 = false;
-  check((await page.textContent('.card.warn')).includes('Chave da API inválida'), 'erro de geração aparece com motivo claro');
+  check((await page.textContent('.part .st.bad')).includes('Chave da API inválida'), 'erro de geração aparece com motivo claro');
 
   // ---- 10. Backup ----
   await page.click('.gear');

@@ -1,7 +1,7 @@
 # Estudos (começando pelo CFA): Roadmap
 
 > Status: 🟢 concluído · 🟡 em andamento · ⚪ não iniciado
-> Última atualização: 06/12/2026 (Fases 1.5, 2 e 3 concluídas; Fase 4 documentada)
+> Última atualização: 10/12/2026 (Versão 2.1: geração separada por parte, anotações, "só as que errei")
 
 ---
 
@@ -23,6 +23,15 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Como foi verificado**: `tests/e2e.js` (iPhone simulado, IA simulada): 23 checagens, zero erros no console (importação do app antigo, chave, trilha CFP separada do CFA, geração e leitura da aula com fórmulas e texto escapado, micro-aulas, simulado, progresso, erro de geração, backup, app antigo em `/legado/`, cache offline).
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
+
+### 2.1: cada parte gerada separadamente (10/12/2026) 🟢
+- Em cada tópico/módulo: **Aula completa**, **Micro-aulas** e **Questões** são geradas de forma independente (um pedido à IA por parte; cada uma com "Gerar", "Gerar de novo" e "Ler/Revisar/Simulado"), mais "Gerar o que falta".
+- Na lista de Aulas: chips do que cada tópico já tem e botões "gerar para todos os tópicos que faltam" por tipo (ex.: só micro-aulas de todos os módulos, para quem já estudou e quer revisar).
+- Micro-aulas pensadas para **revisão** (8–14 por tópico), não dependem da aula; se a aula existir, usam os pontos-chave dela.
+- **Minhas anotações** por tópico (salva sozinho) e página com todas as anotações do curso (`#/notas`).
+- Simulados: **"Só as que errei da última vez"**.
+- Leitura da aula movida para `#/ler/<id>`; a página do tópico virou o painel dele.
+- Verificado: `tests/e2e.js` com 31 checagens, zero erros no console. Não validado: IA real no iPhone.
 
 ---
 

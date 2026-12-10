@@ -1,6 +1,6 @@
 // Estudos: cursos → tópicos. Cada tópico tem aula completa, micro-aulas (para lembrar) e questões (para os simulados).
 import { db, uid, settings } from './store.js';
-import { generateLesson, generateDrill, suggestTopics, testKey, MODELS } from './ai.js';
+import { generateLesson, generateMicros, generateQuestions, suggestTopics, testKey, MODELS } from './ai.js';
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
@@ -38,6 +38,10 @@ document.addEventListener('click', (e) => {
   if (!el || !H[el.dataset.act]) return;
   e.preventDefault();
   H[el.dataset.act](el, e);
+});
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-input]');
+  if (el && H[el.dataset.input]) H[el.dataset.input](el, e);
 });
 document.addEventListener('change', (e) => {
   const el = e.target.closest('[data-change]');
@@ -80,13 +84,21 @@ function header() {
 }
 function setTab(name) { document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name)); }
 
-// ---------- Fila de geração (aula + micro-aulas + questões, um tópico por vez) ----------
+// ---------- Fila de geração: cada tópico tem 3 tarefas independentes (aula, micro-aulas, questões) ----------
+const KINDS = ['lesson', 'micros', 'questions'];
+const KIND_LABEL = { lesson: 'Aula completa', micros: 'Micro-aulas', questions: 'Questões' };
+const KIND_DOING = { lesson: 'Escrevendo a aula', micros: 'Criando micro-aulas', questions: 'Criando questões' };
+const jobOf = (t, k) => t.jobs?.[k]; // 'queued' | 'running' | { error, tries } | undefined
 const gen = {
-  running: false, id: null, step: 0, pct: 0,
-  async add(ids) {
+  running: false, id: null, kind: null, pct: 0,
+  async add(ids, kinds = KINDS) {
     for (const id of ids) {
       const t = await db.get('topics', id);
-      if (t && t.gen?.state !== 'running') { t.gen = { state: 'queued' }; await db.put('topics', t); }
+      if (!t) continue;
+      t.jobs = { ...(t.jobs || {}) };
+      for (const k of kinds) if (t.jobs[k] !== 'running') t.jobs[k] = 'queued';
+      t.queuedAt = Date.now();
+      await db.put('topics', t);
     }
     this.run();
     route();
@@ -100,54 +112,66 @@ const gen = {
     try {
       for (;;) {
         const all = await db.all('topics');
-        const t = all.filter((x) => x.gen?.state === 'queued').sort((a, b) => (a.gen.at || 0) - (b.gen.at || 0) || a.order - b.order)[0];
+        const t = all.filter((x) => KINDS.some((k) => jobOf(x, k) === 'queued')).sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0) || a.order - b.order)[0];
         if (!t) break;
+        const kind = KINDS.find((k) => jobOf(t, k) === 'queued');
         const c = await db.get('courses', t.courseId);
         const siblings = all.filter((x) => x.courseId === t.courseId);
-        this.id = t.id; this.step = 1; this.pct = 0;
-        t.gen = { state: 'running' }; await db.put('topics', t); paint();
+        this.id = t.id; this.kind = kind; this.pct = 0;
+        t.jobs[kind] = 'running'; await db.put('topics', t); paint();
+        const prog = (p) => { this.pct = p; paint(); };
         try {
-          const lesson = await generateLesson(c, t, siblings, (p) => { this.pct = p; paint(); });
-          this.step = 2; this.pct = 0; paint();
-          const drill = await generateDrill(c, t, siblings, (p) => { this.pct = p; paint(); });
-          if (!(await db.get('topics', t.id))) continue; // excluído durante a geração
-          const oldM = await db.by('micros', 'topicId', t.id);
-          const oldQ = await db.by('questions', 'topicId', t.id);
-          await db.delMany('micros', oldM.map((m) => m.id));
-          await db.delMany('questions', oldQ.map((q) => q.id));
+          const out = kind === 'lesson' ? await generateLesson(c, t, siblings, prog) : kind === 'micros' ? await generateMicros(c, t, siblings, prog) : await generateQuestions(c, t, siblings, prog);
+          const cur = await db.get('topics', t.id);
+          if (!cur) continue; // excluído durante a geração
           const now = Date.now();
-          await db.putMany('micros', drill.micros.map((m) => ({ id: uid(), courseId: t.courseId, topicId: t.id, ...m, ...newState(), due: now })));
-          await db.putMany('questions', drill.questions.map((q) => ({ id: uid(), courseId: t.courseId, topicId: t.id, ...q })));
-          Object.assign(t, { lesson, generatedAt: now, gen: null, readAt: null });
-          await db.put('topics', t);
-          await db.put('log', { type: 'gen', ts: now, courseId: t.courseId, topicId: t.id });
+          if (kind === 'lesson') Object.assign(cur, { lesson: out, readAt: null });
+          if (kind === 'micros') {
+            await db.delMany('micros', (await db.by('micros', 'topicId', t.id)).map((m) => m.id));
+            await db.putMany('micros', out.map((m, i) => ({ id: uid(), courseId: t.courseId, topicId: t.id, order: i, ...m, ...newState(), due: now })));
+          }
+          if (kind === 'questions') {
+            await db.delMany('questions', (await db.by('questions', 'topicId', t.id)).map((q) => q.id));
+            await db.putMany('questions', out.map((q) => ({ id: uid(), courseId: t.courseId, topicId: t.id, ...q })));
+          }
+          delete cur.jobs[kind];
+          await db.put('topics', cur);
+          await db.put('log', { type: 'gen', ts: now, courseId: t.courseId, topicId: t.id, kind });
         } catch (e) {
           const cur = await db.get('topics', t.id);
-          if (cur) { cur.gen = { state: 'error', error: e.message, tries: (t.gen?.tries || 0) + 1 }; await db.put('topics', cur); }
+          if (cur) { cur.jobs = { ...(cur.jobs || {}), [kind]: { error: e.message, tries: ((t.jobs?.[kind]?.tries) || 0) + 1 } }; await db.put('topics', cur); }
           if (/chave|Limite|conexão/i.test(e.message)) { toast(e.message, 6000); break; }
         }
       }
     } finally {
-      this.running = false; this.id = null;
+      this.running = false; this.id = null; this.kind = null;
       lock?.release?.();
       if (['aulas', 'aula', 'micro', ''].includes(view)) route();
     }
   },
 };
-const genLabel = () => `${gen.step === 1 ? 'Escrevendo a aula' : 'Criando micro-aulas e questões'} · ${gen.pct ? Math.round(gen.pct * 100) + '%' : 'começando…'} (etapa ${gen.step} de 2)`;
+const genLabel = () => `${KIND_DOING[gen.kind] || 'Gerando'} · ${gen.pct ? Math.round(gen.pct * 100) + '%' : 'começando…'}`;
 function paint() {
   document.querySelectorAll(`[data-gen="${gen.id}"]`).forEach((el) => {
     const t = el.querySelector('.gtxt'); if (t) t.textContent = genLabel();
-    const b = el.querySelector('.bar i'); if (b) b.style.width = `${Math.round(((gen.step - 1) + gen.pct) * 50)}%`;
+    const b = el.querySelector('.bar i'); if (b) b.style.width = `${Math.round(gen.pct * 100)}%`;
   });
 }
-// Ao voltar para o app (ou a internet voltar), retoma o que caiu por conexão.
+// Ao voltar para o app (ou a internet voltar), retoma o que caiu por conexão (até 3 vezes).
 async function resume() {
   if (document.visibilityState !== 'visible' || gen.running) return;
   const all = await db.all('topics');
-  const back = all.filter((t) => t.gen?.state === 'error' && /conexão/i.test(t.gen.error || '') && (t.gen.tries || 0) < 3);
-  for (const t of back) { t.gen = { state: 'queued', tries: t.gen.tries }; await db.put('topics', t); }
-  if (all.some((t) => t.gen?.state === 'queued') || back.length) gen.run();
+  let again = false;
+  for (const t of all) {
+    let changed = false;
+    for (const k of KINDS) {
+      const j = jobOf(t, k);
+      if (j?.error && /conexão/i.test(j.error) && (j.tries || 0) < 3) { t.jobs[k] = 'queued'; changed = true; }
+      if (j === 'queued') again = true;
+    }
+    if (changed) { again = true; await db.put('topics', t); }
+  }
+  if (again) gen.run();
 }
 document.addEventListener('visibilitychange', resume);
 addEventListener('online', resume);
@@ -245,7 +269,7 @@ async function viewCourse(edit) {
       const start = edit ? topics.length : 0;
       await db.putMany('topics', lines.map((title, i) => ({ id: uid(), courseId: cur.id, title, order: start + i })));
       settings.set({ course: cur.id });
-      toast(edit ? 'Curso salvo.' : 'Curso criado. Gere a primeira aula!');
+      toast(edit ? 'Curso salvo.' : 'Curso criado. Gere as micro-aulas, as aulas ou as questões de cada tópico.');
       go('#/aulas');
     },
     delcourse: async () => {
@@ -258,28 +282,37 @@ async function viewCourse(edit) {
   });
 }
 
-// ---------- AULAS ----------
-function topicStatus(t) {
-  if (gen.id === t.id) return `<div class="gen" data-gen="${esc(t.id)}"><span class="gtxt">${genLabel()}</span>${bar(((gen.step - 1) + gen.pct) / 2)}</div>`;
-  if (t.gen?.state === 'queued') return '<span class="st">Na fila…</span>';
-  if (t.gen?.state === 'error') return '<span class="st bad">Erro ao gerar · toque para ver</span>';
-  if (!t.lesson) return '<span class="st">Aula ainda não gerada</span>';
-  return `<span class="st ok">${t.readAt ? '✓ Lida' : 'Pronta para ler'} · ${minutes(t.lesson)} min</span>`;
+// ---------- AULAS (tópicos/módulos) ----------
+function chips(t, nM, nQ) {
+  const one = (k, done, txt) => {
+    if (gen.id === t.id && gen.kind === k) return `<span class="chip run">${KIND_LABEL[k]}…</span>`;
+    const j = jobOf(t, k);
+    if (j === 'queued' || j === 'running') return `<span class="chip">${KIND_LABEL[k]}: na fila</span>`;
+    if (j?.error) return `<span class="chip bad">${KIND_LABEL[k]}: erro</span>`;
+    return done ? `<span class="chip ok">${txt}</span>` : `<span class="chip off">${KIND_LABEL[k]}</span>`;
+  };
+  return `<span class="chips">${one('lesson', !!t.lesson, t.readAt ? '✓ Aula lida' : 'Aula')}${one('micros', nM, `${nM} micro-aulas`)}${one('questions', nQ, `${nQ} questões`)}${t.notes?.trim() ? '<span class="chip">✎ notas</span>' : ''}</span>`;
 }
 async function viewAulas() {
   setTab('aulas');
-  const pend = topics.filter((t) => !t.lesson && !t.gen);
-  const read = topics.filter((t) => t.readAt).length;
+  const [ms, qs] = await Promise.all([db.by('micros', 'courseId', course.id), db.by('questions', 'courseId', course.id)]);
+  const count = (arr, id) => arr.filter((x) => x.topicId === id).length;
+  const missing = (k) => topics.filter((t) => !jobOf(t, k) && !(k === 'lesson' ? t.lesson : count(k === 'micros' ? ms : qs, t.id)));
+  const ml = missing('lesson'), mm = missing('micros'), mq = missing('questions');
   render(`
     <p class="kicker">${esc(trackOf(course) || 'Curso')}</p>
     <h1>${esc(course.name)}</h1>
-    <p class="muted">${topics.length} tópico(s) · ${topics.filter((t) => t.lesson).length} aula(s) pronta(s) · ${read} lida(s)</p>
-    ${!settings.get().apiKey ? '<div class="card warn">Para gerar as aulas, coloque sua chave da API nos <a href="#/ajustes">ajustes</a>.</div>' : ''}
-    ${pend.length ? `<button class="btn primary wide" data-act="genall">Gerar ${pend.length === 1 ? 'a aula pendente' : `as ${pend.length} aulas pendentes`}</button>` : ''}
-    <ol class="topics">${topics.map((t, i) => `<li><a class="trow" href="#/aula/${esc(t.id)}"><span class="num">${i + 1}</span><span class="tt"><b>${esc(t.title)}</b>${topicStatus(t)}</span><span class="chev">›</span></a></li>`).join('')}</ol>
+    <p class="muted">${topics.length} tópico(s) · ${topics.filter((t) => t.lesson).length} aula(s) · ${ms.length} micro-aulas · ${qs.length} questões</p>
+    ${!settings.get().apiKey ? '<div class="card warn">Para gerar o conteúdo, coloque sua chave da API nos <a href="#/ajustes">ajustes</a>.</div>' : ''}
+    ${ml.length || mm.length || mq.length ? `<div class="card">
+      <b>Gerar para todos os tópicos que faltam</b>
+      <div class="row">${mm.length ? `<button class="btn primary" data-act="bulk" data-k="micros">Micro-aulas (${mm.length})</button>` : ''}${mq.length ? `<button class="btn" data-act="bulk" data-k="questions">Questões (${mq.length})</button>` : ''}${ml.length ? `<button class="btn" data-act="bulk" data-k="lesson">Aulas completas (${ml.length})</button>` : ''}</div>
+      <p class="muted small">Já estudou e só quer revisar? Gere só as micro-aulas (e as questões, para os simulados).</p>
+    </div>` : ''}
+    <ol class="topics">${topics.map((t, i) => `<li><a class="trow" href="#/aula/${esc(t.id)}"><span class="num">${i + 1}</span><span class="tt"><b>${esc(t.title)}</b>${gen.id === t.id ? `<span class="gen" data-gen="${esc(t.id)}"><span class="gtxt">${genLabel()}</span>${bar(gen.pct)}</span>` : chips(t, count(ms, t.id), count(qs, t.id))}</span><span class="chev">›</span></a></li>`).join('')}</ol>
     <div class="row add"><input id="t-new" placeholder="Novo tópico"><button class="btn" data-act="addtopic">Adicionar</button></div>
-    <p class="center"><a class="link" href="#/curso">Editar curso</a></p>`, {
-    genall: () => gen.add(pend.map((t) => t.id)),
+    <p class="center"><a class="link" href="#/notas">Minhas anotações</a> · <a class="link" href="#/curso">Editar curso</a></p>`, {
+    bulk: (el) => { const k = el.dataset.k; gen.add((k === 'lesson' ? ml : k === 'micros' ? mm : mq).map((t) => t.id), [k]); },
     addtopic: async () => {
       const title = $('t-new').value.trim();
       if (!title) return;
@@ -289,80 +322,123 @@ async function viewAulas() {
   });
 }
 
+// Página do tópico: o que já existe, gerar cada parte separadamente, material e anotações.
 async function viewAula(id) {
   setTab('aulas');
   const t = await db.get('topics', id);
   if (!t) return go('#/aulas');
   const [ms, qs] = await Promise.all([db.by('micros', 'topicId', id), db.by('questions', 'topicId', id)]);
   const i = topics.findIndex((x) => x.id === id);
-  const prev = topics[i - 1], next = topics[i + 1];
-  const common = {
+  const now = Date.now();
+  const due = ms.filter((m) => m.due <= now).length;
+  const row = (k, has, info, open) => {
+    const j = jobOf(t, k);
+    const running = gen.id === id && gen.kind === k;
+    return `<div class="part">
+      <div class="ptxt"><b>${KIND_LABEL[k]}</b><span class="muted small">${running ? '' : j === 'queued' ? 'na fila…' : j?.error ? '' : info}</span>
+        ${running ? `<span class="gen" data-gen="${esc(id)}"><span class="gtxt">${genLabel()}</span>${bar(gen.pct)}</span>` : ''}
+        ${j?.error ? `<span class="st bad">${esc(j.error)}</span>` : ''}</div>
+      <div class="pact">${has ? open : ''}${running || j === 'queued' ? '' : `<button class="btn small ${has ? 'ghost' : 'primary'}" data-act="gen" data-k="${k}">${has ? 'Gerar de novo' : j?.error ? 'Tentar de novo' : 'Gerar'}</button>`}</div>
+    </div>`;
+  };
+  render(`
+    <button class="back" data-act="back">‹ ${esc(course.name)}</button>
+    <p class="kicker">Tópico ${i + 1} de ${topics.length}</p>
+    <h1>${esc(t.title)}</h1>
+    <div class="card parts">
+      ${row('lesson', !!t.lesson, t.lesson ? `${minutes(t.lesson)} min de leitura${t.readAt ? ' · ✓ lida' : ''}` : 'texto longo explicando o assunto', `<a class="btn small primary" href="#/ler/${esc(id)}">Ler</a>`)}
+      ${row('micros', ms.length, ms.length ? `${ms.length} ideias para lembrar${due ? ` · ${due} para hoje` : ''}` : 'resumos curtos para revisar', `<a class="btn small primary" href="#/micro/${esc(id)}">Revisar</a>`)}
+      ${row('questions', qs.length, qs.length ? `${qs.length} questões para os simulados` : 'questões no estilo da prova', `<a class="btn small" href="#/simulados">Simulado</a>`)}
+      ${KINDS.some((k) => !jobOf(t, k) && !(k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length)) ? '<button class="btn wide" data-act="genmissing">Gerar o que falta</button>' : ''}
+    </div>
+    <div class="card form">
+      <b>Minhas anotações</b>
+      <textarea id="t-notes" rows="5" data-input="notes" placeholder="Escreva o que quiser lembrar deste tópico. Salva sozinho.">${esc(t.notes || '')}</textarea>
+      <p class="muted small" id="notes-st">${t.notesAt ? `Salvo em ${new Date(t.notesAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}</p>
+    </div>
+    <details class="card sub" ${t.sourceText ? '' : ''}><summary>Material de apoio ${t.sourceName ? `· ${esc(t.sourceName)}` : '(opcional)'}</summary>
+      <p class="muted small">Com material, o conteúdo segue o seu texto. Sem material, a IA usa o conhecimento consagrado do assunto.</p>
+      <textarea id="t-src" rows="5" placeholder="Cole aqui um trecho da apostila ou do livro">${esc(t.sourceText || '')}</textarea>
+      <div class="row"><button class="btn small" data-act="savesrc">Salvar texto</button><label class="btn small ghost file">Enviar PDF, PPTX ou TXT<input type="file" accept=".pdf,.pptx,.txt,.md" data-change="srcfile" hidden></label></div>
+      <p class="muted small" id="src-st"></p>
+    </details>
+    <button class="btn ghost danger small" data-act="deltopic">Excluir tópico</button>`, {
     back: () => go('#/aulas'),
-    gen: async () => {
-      const src = $('t-src')?.value.trim();
-      if (src !== undefined && src !== (t.sourceText || '')) { t.sourceText = src; t.sourceName = t.sourceName || 'texto colado'; await db.put('topics', t); }
-      gen.add([id]);
+    gen: async (el) => {
+      const k = el.dataset.k;
+      const has = k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length;
+      if (has && !confirm(k === 'micros' ? 'Gerar de novo substitui as micro-aulas deste tópico (e o histórico de revisão delas). Continuar?' : `Gerar de novo substitui ${k === 'lesson' ? 'a aula' : 'as questões'} deste tópico. Continuar?`)) return;
+      await saveSrc(); gen.add([id], [k]);
+    },
+    genmissing: async () => { await saveSrc(); gen.add([id], KINDS.filter((k) => !(k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length))); },
+    savesrc: async () => { await saveSrc(); toast('Material salvo.'); },
+    notes: (el) => {
+      clearTimeout(notesT);
+      notesT = setTimeout(async () => { const cur = await db.get('topics', id); if (!cur) return; cur.notes = el.value; cur.notesAt = Date.now(); await db.put('topics', cur); const st = $('notes-st'); if (st) st.textContent = 'Salvo agora'; }, 600);
     },
     srcfile: async (el) => {
       const f = el.files[0]; if (!f) return;
       $('src-st').textContent = 'Lendo…';
       try {
         const { pages } = await extract(f, (p) => { $('src-st').textContent = `Lendo… ${Math.round(p * 100)}%`; });
-        t.sourceText = pages.map((p) => p.text).join('\n\n').slice(0, 60000); t.sourceName = f.name;
-        await db.put('topics', t);
-        $('t-src').value = t.sourceText;
-        $('src-st').textContent = `${f.name}: ${t.sourceText.split(/\s+/).length} palavras.`;
+        const cur = await db.get('topics', id);
+        cur.sourceText = pages.map((p) => p.text).join('\n\n').slice(0, 60000); cur.sourceName = f.name;
+        await db.put('topics', cur);
+        $('t-src').value = cur.sourceText;
+        $('src-st').textContent = `${f.name}: ${cur.sourceText.split(/\s+/).length} palavras.`;
       } catch (e) { $('src-st').textContent = 'Não consegui ler: ' + e.message; }
     },
     deltopic: async () => {
-      if (!confirm(`Excluir o tópico "${t.title}" com a aula, as micro-aulas e as questões?`)) return;
+      if (!confirm(`Excluir o tópico "${t.title}" com a aula, as micro-aulas, as questões e as anotações?`)) return;
       await db.delMany('micros', ms.map((m) => m.id));
       await db.delMany('questions', qs.map((q) => q.id));
       await db.del('topics', id);
       go('#/aulas');
     },
-  };
-  const top = `<button class="back" data-act="back">‹ Aulas</button>`;
-  if (!t.lesson || gen.id === id || t.gen) {
-    render(`${top}
-      <h1>${esc(t.title)}</h1>
-      ${gen.id === id ? `<div class="card">${topicStatus(t)}<p class="muted">Mantenha o app aberto. Se sair, a geração recomeça quando você voltar.</p></div>`
-      : t.gen?.state === 'queued' ? '<div class="card"><p>Na fila de geração…</p></div>'
-      : `${t.gen?.state === 'error' ? `<div class="card warn">${esc(t.gen.error)}</div>` : ''}
-        <div class="card form">
-          <b>Material de apoio <span class="muted">(opcional)</span></b>
-          <p class="muted">Com material, a aula segue o seu conteúdo. Sem material, a IA ensina pelo conhecimento consagrado do assunto.</p>
-          <textarea id="t-src" rows="5" placeholder="Cole aqui um trecho da apostila ou do livro">${esc(t.sourceText || '')}</textarea>
-          <label class="btn ghost file">Enviar PDF, PPTX ou TXT<input type="file" accept=".pdf,.pptx,.txt,.md" data-change="srcfile" hidden></label>
-          <p class="muted small" id="src-st">${t.sourceName ? esc(t.sourceName) : ''}</p>
-          <button class="btn primary" data-act="gen">${t.gen?.state === 'error' ? 'Tentar de novo' : 'Gerar aula, micro-aulas e questões'}</button>
-        </div>`}
-      <button class="btn ghost danger small" data-act="deltopic">Excluir tópico</button>`, common);
-    return;
+  });
+  async function saveSrc() {
+    const el = $('t-src'); if (!el) return;
+    const cur = await db.get('topics', id);
+    if (cur && el.value.trim() !== (cur.sourceText || '')) { cur.sourceText = el.value.trim(); cur.sourceName = cur.sourceName || 'texto colado'; await db.put('topics', cur); }
   }
-  const L = t.lesson;
-  render(`${top}
+}
+let notesT = 0;
+
+// Leitura da aula completa.
+async function viewLer(id) {
+  setTab('aulas');
+  const t = await db.get('topics', id);
+  if (!t?.lesson) return go('#/aula/' + id);
+  const ms = await db.by('micros', 'topicId', id);
+  const i = topics.findIndex((x) => x.id === id);
+  const prev = topics[i - 1], next = topics[i + 1];
+  render(`<button class="back" data-act="back">‹ ${esc(t.title)}</button>
     <article class="lesson">
-      <p class="kicker">Tópico ${i + 1} de ${topics.length} · ${minutes(L)} min de leitura</p>
+      <p class="kicker">Tópico ${i + 1} de ${topics.length} · ${minutes(t.lesson)} min de leitura</p>
       <h1>${esc(t.title)}</h1>
-      ${lessonHtml(L)}
+      ${lessonHtml(t.lesson)}
     </article>
     <div class="card done">
       ${t.readAt ? `<p>✓ Lida em ${new Date(t.readAt).toLocaleDateString('pt-BR')}.</p>` : '<button class="btn primary wide" data-act="read">Terminei de ler</button>'}
-      <button class="btn wide" data-act="practice">Revisar as ${ms.length} micro-aulas deste tópico</button>
-      <div class="row between">${prev ? `<a class="link" href="#/aula/${esc(prev.id)}">‹ ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a class="link" href="#/aula/${esc(next.id)}">${esc(next.title)} ›</a>` : ''}</div>
-    </div>
-    <details class="card sub"><summary>Mais opções</summary>
-      <p class="muted">${ms.length} micro-aulas · ${qs.length} questões${t.sourceName ? ` · material: ${esc(t.sourceName)}` : ' · sem material (conhecimento geral da IA)'}</p>
-      <button class="btn small" data-act="regen">Gerar de novo</button>
-      <button class="btn small ghost danger" data-act="deltopic">Excluir tópico</button>
-    </details>`, {
-    ...common,
+      ${ms.length ? `<a class="btn wide" href="#/micro/${esc(id)}">Revisar as ${ms.length} micro-aulas deste tópico</a>` : ''}
+      <a class="btn wide ghost" href="#/aula/${esc(id)}">Minhas anotações</a>
+      <div class="row between">${prev ? `<a class="link" href="#/ler/${esc(prev.id)}">‹ ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a class="link" href="#/ler/${esc(next.id)}">${esc(next.title)} ›</a>` : ''}</div>
+    </div>`, {
+    back: () => go('#/aula/' + id),
     toc: (el) => document.getElementById(el.dataset.id)?.scrollIntoView({ behavior: 'smooth' }),
-    read: async () => { t.readAt = Date.now(); await db.put('topics', t); await db.put('log', { type: 'read', ts: Date.now(), courseId: t.courseId, topicId: id, min: minutes(L) }); toast('Boa! As micro-aulas deste tópico já estão na sua revisão.'); viewAula(id); },
-    practice: () => go('#/micro/' + id),
-    regen: () => { if (confirm('Gerar de novo substitui a aula, as micro-aulas e as questões deste tópico (e o histórico de revisão delas). Continuar?')) gen.add([id]); },
-  }, false);
+    read: async () => { t.readAt = Date.now(); await db.put('topics', t); await db.put('log', { type: 'read', ts: Date.now(), courseId: t.courseId, topicId: id, min: minutes(t.lesson) }); toast('Aula marcada como lida.'); viewLer(id); },
+  });
+}
+
+// Todas as anotações do curso.
+async function viewNotas() {
+  setTab('aulas');
+  const withNotes = topics.filter((t) => t.notes?.trim());
+  render(`<button class="back" data-act="back">‹ ${esc(course.name)}</button>
+    <h1>Minhas anotações</h1>
+    ${withNotes.length ? withNotes.map((t) => `<a class="card note" href="#/aula/${esc(t.id)}"><b>${esc(t.title)}</b><p>${esc(t.notes).replace(/\n/g, '<br>')}</p></a>`).join('') : '<p class="muted">Nenhuma anotação ainda. Abra um tópico e escreva em "Minhas anotações".</p>'}`, {
+    back: () => go('#/aulas'),
+  });
 }
 
 // ---------- MICRO-AULAS (lembrar: pergunta → resposta → nota) ----------
@@ -449,6 +525,10 @@ async function viewSimulados() {
   const qs = course ? await db.by('questions', 'courseId', course.id) : [];
   const attempts = course ? (await db.by('attempts', 'courseId', course.id)).sort((a, b) => b.ts - a.ts) : [];
   const withQ = topics.filter((t) => qs.some((q) => q.topicId === t.id));
+  // Questões cuja última resposta foi errada (ou em branco): revisão do que ainda não fixou.
+  const last = {};
+  for (const a of [...attempts].reverse()) for (const it of a.items || []) last[it.q.id] = it.pick === it.q.correct;
+  const wrongIds = new Set(qs.filter((q) => last[q.id] === false).map((q) => q.id));
   render(`
     <h1>Simulados</h1>
     ${qs.length ? `<div class="card form">
@@ -458,13 +538,15 @@ async function viewSimulados() {
         <label>Cronômetro<select id="s-time"><option value="1">${course.secs} s por questão</option><option value="0">Sem cronômetro</option></select></label>
       </div>
       <details class="sub"><summary>Tópicos (${withQ.length})</summary>${withQ.map((t) => `<label class="check"><input type="checkbox" class="s-top" value="${esc(t.id)}" checked> ${esc(t.title)}</label>`).join('')}</details>
+      ${wrongIds.size ? `<label class="check"><input type="checkbox" id="s-wrong"> Só as que errei da última vez (${wrongIds.size})</label>` : ''}
       <button class="btn primary wide" data-act="start">Começar simulado</button>
-    </div>` : '<div class="card"><p>Os simulados usam as questões geradas com as aulas. Gere a primeira aula para começar.</p><a class="btn primary" href="#/aulas">Ir para as aulas</a></div>'}
+    </div>` : '<div class="card"><p>Os simulados usam as questões de cada tópico. Gere as questões na aba Aulas para começar.</p><a class="btn primary" href="#/aulas">Ir para as aulas</a></div>'}
     ${attempts.length ? `<h2>Histórico</h2><ul class="list">${attempts.slice(0, 20).map((a) => `<li><a class="trow" href="#/resultado/${esc(a.id)}"><span class="tt"><b>${Math.round(100 * a.right / a.total)}% · ${a.right}/${a.total}</b><span class="st">${new Date(a.ts).toLocaleDateString('pt-BR')} · ${Math.round(a.secs / 60)} min</span></span><span class="chev">›</span></a></li>`).join('')}</ul>` : ''}`, {
     start: () => {
       const chosen = new Set([...document.querySelectorAll('.s-top:checked')].map((x) => x.value));
-      const pool = qs.filter((q) => chosen.has(q.topicId));
-      if (!pool.length) return toast('Escolha pelo menos um tópico.');
+      const onlyWrong = $('s-wrong')?.checked;
+      const pool = qs.filter((q) => chosen.has(q.topicId) && (!onlyWrong || wrongIds.has(q.id)));
+      if (!pool.length) return toast(onlyWrong ? 'Nenhuma questão errada nesses tópicos.' : 'Escolha pelo menos um tópico.');
       const n = Math.min(+$('s-n').value, pool.length);
       // Sorteio equilibrado entre tópicos.
       const byT = {}; for (const q of shuffle(pool)) (byT[q.topicId] ||= []).push(q);
@@ -673,6 +755,8 @@ async function route() {
     if (name === 'curso') return await viewCourse(true);
     if (name === 'aulas') return await viewAulas();
     if (name === 'aula') return await viewAula(arg);
+    if (name === 'ler') return await viewLer(arg);
+    if (name === 'notas') return await viewNotas();
     if (name === 'simulados') return await viewSimulados();
     if (name === 'sim') return viewSim();
     if (name === 'resultado') return await viewResult(arg);
@@ -687,11 +771,15 @@ window.addEventListener('hashchange', route);
 
 (async function init() {
   // Gerações interrompidas quando o app fechou voltam para a fila.
-  const stuck = (await db.all('topics')).filter((t) => t.gen?.state === 'running');
-  for (const t of stuck) { t.gen = { state: 'queued' }; await db.put('topics', t); }
+  for (const t of await db.all('topics')) {
+    let ch = false;
+    if (t.gen) { if (['queued', 'running'].includes(t.gen.state)) t.jobs = { lesson: 'queued', micros: 'queued', questions: 'queued' }; delete t.gen; ch = true; }
+    for (const k of ['lesson', 'micros', 'questions']) if (t.jobs?.[k] === 'running') { t.jobs[k] = 'queued'; ch = true; }
+    if (ch) await db.put('topics', t);
+  }
   navigator.storage?.persist?.();
   await route();
-  if ((await db.all('topics')).some((t) => t.gen?.state === 'queued')) gen.run();
+  if ((await db.all('topics')).some((t) => Object.values(t.jobs || {}).includes('queued'))) gen.run();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {

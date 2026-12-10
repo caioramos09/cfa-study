@@ -7,6 +7,8 @@ App de estudos (PWA, sem build) para provas e cursos, organizado em **trilhas** 
 3. **Questões** para os **simulados** cronometrados, com correção comentada.
 4. **Progresso** por tópico: aula lida, memória das micro-aulas e acerto nos simulados.
 
+Cada parte (aula, micro-aulas, questões) é gerada separadamente, por tópico ou para todos os tópicos de uma vez. Cada tópico tem também **Minhas anotações**.
+
 - Endereço: https://caioramos09.github.io/cfa-study/ (o app antigo continua em `/legado/`).
 - Dados no aparelho (IndexedDB). Backup em Ajustes (engrenagem). A chave da API do Claude fica só no aparelho.
 - Modelos prontos: CFA Level I, II, III e CFP (Planejar). Também dá para criar qualquer curso e pedir à IA os tópicos (a partir do nome, de um edital ou de um sumário).

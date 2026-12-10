@@ -59,16 +59,13 @@ const LESSON_SCHEMA = S({
   key_points: strs,
   common_mistakes: strs,
 });
-const DRILL_SCHEMA = S({
-  micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str }) },
-  questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] } }) },
-});
 
 function context(course, topic, all) {
   const src = topic.sourceText?.trim()
     ? `Base everything on this source material (you may add standard knowledge only to clarify, never to contradict it):\n<source name="${topic.sourceName || 'material'}">\n${topic.sourceText.slice(0, 60000)}\n</source>`
     : 'There is no source material: write from well-established, mainstream knowledge of the subject. Prefer consensus views; when something is debated, say so and name the school or author. Do not invent quotations, page numbers or references.';
-  return `Course: "${course.name}".${course.style ? ` Notes from the learner: ${course.style}.` : ''}
+  const lessonHint = topic.lesson?.key_points?.length ? `\nKey points of this topic's lesson (stay consistent with them): ${topic.lesson.key_points.join(' | ')}` : '';
+  return `Course: "${course.name}".${course.style ? ` Notes from the learner: ${course.style}.` : ''}${lessonHint}
 Topic of this unit: "${topic.title}".
 Other topics of the course (for scope; do not cover them here): ${all.filter((t) => t.id !== topic.id).map((t) => t.title).join('; ') || 'none'}.
 ${src}
@@ -96,20 +93,31 @@ export async function generateLesson(course, topic, all, onProgress) {
   });
 }
 
-// Micro-aulas (para lembrar) e questões (para os simulados).
-export async function generateDrill(course, topic, all, onProgress) {
+// Micro-aulas: ideias curtas para lembrar (revisão de quem já estudou). Não precisam da aula completa.
+export async function generateMicros(course, topic, all, onProgress) {
+  const data = await call({
+    system: `You create micro-lessons for REVIEW: the learner has already studied this topic and needs to remember it for the exam.
+- "micros": 8-14 micro-lessons covering the most testable ideas of the topic, from the most important to the least. Each is about ONE idea: "title" (short); "points": 2-4 bullets of at most 25 words each, dense and exam-oriented (definitions, rules, numbers, exceptions, formulas); "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences.`,
+    user: context(course, topic, all),
+    schema: S({ micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str }) } }),
+    maxTokens: 12000,
+    onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 8000))),
+  });
+  return (data.micros || []).filter((m) => m.question && m.answer);
+}
+
+// Questões no estilo da prova, para os simulados.
+export async function generateQuestions(course, topic, all, onProgress) {
   const n = Math.min(5, Math.max(3, +course.options || 4));
   const data = await call({
-    system: `You create study material to remember and practice one topic.
-- "micros": 6-10 micro-lessons, each about ONE idea worth remembering for the exam. "title" (short); "points": 2-4 bullets of at most 25 words each; "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences.
-- "questions": 8-12 exam-style multiple-choice questions: "stem" (a short scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Include calculations when the topic has formulas.`,
+    system: `You write exam-style multiple-choice questions on one topic.
+- "questions": 10-15 questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas.`,
     user: context(course, topic, all),
-    schema: DRILL_SCHEMA,
-    onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 14000))),
+    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] } }) } }),
+    maxTokens: 16000,
+    onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 11000))),
   });
-  data.questions = (data.questions || []).filter((q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length);
-  data.micros = (data.micros || []).filter((m) => m.question && m.answer);
-  return data;
+  return (data.questions || []).filter((q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length);
 }
 
 export async function testKey() {
