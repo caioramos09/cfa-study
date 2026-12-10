@@ -4,8 +4,10 @@ import { generateLesson, generateMicros, generateQuestions, suggestTopics, testK
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
+import { serverOn, syncNow, syncInfo, resetSync, onRemoteData, api, ServerDrop } from './server.js';
 
 const DAY = 86400000;
+const canGen = () => !!settings.get().apiKey || serverOn();
 const $ = (id) => document.getElementById(id);
 const app = $('app');
 const hdr = $('hdr');
@@ -96,7 +98,8 @@ const gen = {
       const t = await db.get('topics', id);
       if (!t) continue;
       t.jobs = { ...(t.jobs || {}) };
-      for (const k of kinds) if (t.jobs[k] !== 'running') t.jobs[k] = 'queued';
+      t.jobIds = { ...(t.jobIds || {}) };
+      for (const k of kinds) if (t.jobs[k] !== 'running') { t.jobs[k] = 'queued'; t.jobIds[k] = uid(); }
       t.queuedAt = Date.now();
       await db.put('topics', t);
     }
@@ -105,7 +108,7 @@ const gen = {
   },
   async run() {
     if (this.running) return;
-    if (!settings.get().apiKey) { toast('Coloque sua chave da API nos ajustes para gerar o conteúdo.', 4000); return; }
+    if (!canGen()) { toast('Coloque sua chave da API (ou conecte o servidor) nos ajustes para gerar o conteúdo.', 4000); return; }
     this.running = true;
     let lock = null;
     try { lock = await navigator.wakeLock?.request('screen'); } catch { /* sem wake lock */ }
@@ -118,10 +121,12 @@ const gen = {
         const c = await db.get('courses', t.courseId);
         const siblings = all.filter((x) => x.courseId === t.courseId);
         this.id = t.id; this.kind = kind; this.pct = 0;
+        t.jobIds = { ...(t.jobIds || {}) }; t.jobIds[kind] ||= uid();
+        const jobId = t.jobIds[kind];
         t.jobs[kind] = 'running'; await db.put('topics', t); paint();
         const prog = (p) => { this.pct = p; paint(); };
         try {
-          const out = kind === 'lesson' ? await generateLesson(c, t, siblings, prog) : kind === 'micros' ? await generateMicros(c, t, siblings, prog) : await generateQuestions(c, t, siblings, prog);
+          const out = kind === 'lesson' ? await generateLesson(c, t, siblings, prog, jobId) : kind === 'micros' ? await generateMicros(c, t, siblings, prog, jobId) : await generateQuestions(c, t, siblings, prog, jobId);
           const cur = await db.get('topics', t.id);
           if (!cur) continue; // excluído durante a geração
           const now = Date.now();
@@ -134,11 +139,13 @@ const gen = {
             await db.delMany('questions', (await db.by('questions', 'topicId', t.id)).map((q) => q.id));
             await db.putMany('questions', out.map((q) => ({ id: uid(), courseId: t.courseId, topicId: t.id, ...q })));
           }
-          delete cur.jobs[kind];
+          delete cur.jobs[kind]; if (cur.jobIds) delete cur.jobIds[kind];
           await db.put('topics', cur);
           await db.put('log', { type: 'gen', ts: now, courseId: t.courseId, topicId: t.id, kind });
         } catch (e) {
           const cur = await db.get('topics', t.id);
+          // Servidor fora de alcance (app saiu da tela, sem internet): a tarefa segue lá; volta para a fila e busca depois.
+          if (e instanceof ServerDrop) { if (cur) { cur.jobs = { ...(cur.jobs || {}), [kind]: 'queued' }; await db.put('topics', cur); } break; }
           if (cur) { cur.jobs = { ...(cur.jobs || {}), [kind]: { error: e.message, tries: ((t.jobs?.[kind]?.tries) || 0) + 1 } }; await db.put('topics', cur); }
           if (/chave|Limite|conexão/i.test(e.message)) { toast(e.message, 6000); break; }
         }
@@ -303,7 +310,7 @@ async function viewAulas() {
     <p class="kicker">${esc(trackOf(course) || 'Curso')}</p>
     <h1>${esc(course.name)}</h1>
     <p class="muted">${topics.length} tópico(s) · ${topics.filter((t) => t.lesson).length} aula(s) · ${ms.length} micro-aulas · ${qs.length} questões</p>
-    ${!settings.get().apiKey ? '<div class="card warn">Para gerar o conteúdo, coloque sua chave da API nos <a href="#/ajustes">ajustes</a>.</div>' : ''}
+    ${!canGen() ? '<div class="card warn">Para gerar o conteúdo, coloque sua chave da API (ou conecte o servidor) nos <a href="#/ajustes">ajustes</a>.</div>' : ''}
     ${ml.length || mm.length || mq.length ? `<div class="card">
       <b>Gerar para todos os tópicos que faltam</b>
       <div class="row">${mm.length ? `<button class="btn primary" data-act="bulk" data-k="micros">Micro-aulas (${mm.length})</button>` : ''}${mq.length ? `<button class="btn" data-act="bulk" data-k="questions">Questões (${mq.length})</button>` : ''}${ml.length ? `<button class="btn" data-act="bulk" data-k="lesson">Aulas completas (${ml.length})</button>` : ''}</div>
@@ -688,9 +695,20 @@ async function viewSettings() {
     <div class="card form">
       <b>IA (Claude)</b>
       <label>Chave da API<input id="k" type="password" autocomplete="off" placeholder="sk-ant-…" value="${esc(s.apiKey)}"></label>
-      <p class="muted small">Crie em console.anthropic.com → API Keys. Fica só neste aparelho.</p>
+      <p class="muted small">${serverOn() ? 'Com o servidor conectado, a IA usa a chave guardada no servidor; esta fica sem uso.' : 'Crie em console.anthropic.com → API Keys. Fica só neste aparelho.'}</p>
       <label>Modelo<select id="m">${MODELS.map(([v, l]) => `<option value="${v}" ${v === s.model ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <div class="row"><button class="btn primary" data-act="save">Salvar</button><button class="btn" data-act="test">Testar chave</button></div>
+    </div>
+    <div class="card form" id="srv">
+      <b>Servidor (sincronizar e gerar com o app fechado)</b>
+      ${serverOn() ? `<p class="small"><span class="st ok">● Conectado</span> · ${esc(s.server)}</p>
+        <p class="muted small" id="sv-st">${syncInfo().at ? 'Sincronizado em ' + new Date(syncInfo().at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</p>
+        <div id="sv-key"></div>
+        <div class="row"><button class="btn" data-act="svsync">Sincronizar agora</button><button class="btn ghost" data-act="svoff">Desconectar</button></div>`
+      : `<p class="muted small">Opcional. Com o servidor, o iPhone e o Mac ficam com os mesmos dados e a IA continua gerando mesmo com o app fechado.</p>
+        <label>Endereço<input id="sv-url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(s.server)}"></label>
+        <label>Código de acesso<input id="sv-tk" type="password" autocomplete="off" placeholder="o código mostrado no servidor"></label>
+        <button class="btn primary" data-act="svon">Conectar</button>`}
     </div>
     <div class="card form">
       <b>Seus dados</b>
@@ -709,9 +727,49 @@ async function viewSettings() {
     },
     export: exportBackup,
     import: (el) => importBackup(el.files[0]),
+    svon: async (el) => {
+      const server = $('sv-url').value.trim().replace(/\/+$/, ''), token = $('sv-tk').value.trim();
+      if (!/^https:\/\/|^http:\/\/localhost/.test(server) || !token) return toast('Informe o endereço (https://…) e o código de acesso.');
+      el.disabled = true; el.textContent = 'Conectando…';
+      try {
+        await api('/me', { server, token });
+        resetSync();
+        settings.set({ server, token });
+        await syncNow({ quiet: false });
+        toast('Servidor conectado ✓');
+      } catch (e) { toast(e.message, 6000); }
+      viewSettings();
+    },
+    svoff: () => { if (!confirm('Desconectar este aparelho do servidor? Os dados continuam aqui e no servidor.')) return; settings.set({ server: '', token: '' }); resetSync(); viewSettings(); },
+    svsync: async (el) => {
+      el.disabled = true;
+      try { await syncNow({ quiet: false }); toast('Sincronizado ✓'); } catch (e) { toast(e.message, 6000); }
+      viewSettings();
+    },
+    svkey: async () => {
+      const k = $('sv-k').value.trim();
+      try { await api('/key', { method: 'POST', body: { anthropicKey: k } }); toast('Chave salva no servidor ✓'); viewSettings(); } catch (e) { toast(e.message, 6000); }
+    },
     importold: async () => { const n = await importOld(); toast(`${n} curso(s) importado(s).`); go('#/aulas'); },
-    wipe: async () => { if (!confirm('Apagar todos os cursos, aulas e progresso deste aparelho?')) return; for (const st of db.stores) await db.clear(st); settings.set({ course: '' }); go('#/novo'); },
+    wipe: async () => {
+      if (!confirm('Apagar todos os cursos, aulas e progresso deste aparelho?' + (serverOn() ? ' (Este aparelho será desconectado do servidor antes; a cópia do servidor fica intacta.)' : ''))) return;
+      settings.set({ server: '', token: '' }); resetSync();
+      for (const st of db.stores) await db.clear(st); settings.set({ course: '' }); go('#/novo');
+    },
   });
+  if (serverOn()) {
+    api('/me').then((me) => {
+      const box = $('sv-key'); if (!box) return;
+      box.innerHTML = me.hasKey ? '<p class="muted small">Chave da API: guardada no servidor ✓ <a class="link" href="#" data-act="svkeyform">trocar</a></p>'
+        : '<div class="card warn small">O servidor ainda não tem a chave da API. Coloque-a aqui (vai só para o servidor).</div>';
+      if (!me.hasKey) H.svkeyform();
+    }).catch((e) => { const st = $('sv-st'); if (st) st.textContent = e.message; });
+  }
+  H.svkeyform = (el, ev) => {
+    ev?.preventDefault();
+    const box = $('sv-key'); if (!box) return;
+    box.insertAdjacentHTML('beforeend', '<label>Chave da API para o servidor<input id="sv-k" type="password" autocomplete="off" placeholder="sk-ant-…"></label><button class="btn small primary" data-act="svkey">Salvar no servidor</button>');
+  };
   const keys = (await globalThis.caches?.keys?.().catch(() => [])) || [];
   const v = keys.filter((k) => k.startsWith('estudos2-')).sort().at(-1);
   if (v && $('ver')) $('ver').textContent = 'Versão ' + v.replace('estudos2-', '');
@@ -778,7 +836,18 @@ window.addEventListener('hashchange', route);
     if (ch) await db.put('topics', t);
   }
   navigator.storage?.persist?.();
+  // Dados vindos do outro aparelho: tarefas que lá estavam rodando seguem pelo servidor (mesmo id, sem gerar duas vezes).
+  onRemoteData(async () => {
+    for (const t of await db.all('topics')) {
+      let ch = false;
+      for (const k of ['lesson', 'micros', 'questions']) if (t.jobs?.[k] === 'running' && !(gen.id === t.id && gen.kind === k)) { t.jobs[k] = 'queued'; ch = true; }
+      if (ch) await db.put('topics', t);
+    }
+    await route();
+    gen.run();
+  });
   await route();
+  if (serverOn()) await syncNow();
   if ((await db.all('topics')).some((t) => Object.values(t.jobs || {}).includes('queued'))) gen.run();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const had = !!navigator.serviceWorker.controller;

@@ -24,6 +24,14 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 2.2: servidor pessoal no VPS (10/12/2026) 🟡 código pronto; falta instalar no VPS
+- `servidor/estudos.mjs` (Node 22, sem dependências) roda num contêiner ao lado do painel-mesa, atrás do Traefik, em `https://<servidor>/estudos`. Instalação/atualização: `curl -fsSL https://caioramos09.github.io/cfa-study/servidor/instalar.sh | bash` (lê rede, entrada e certificado do Traefik a partir do contêiner do painel-mesa).
+- Acesso por **código de acesso** (gerado no servidor, mostrado no fim da instalação); login por e-mail descartado (o VPS não tem serviço de e-mail).
+- **Chave da API** enviada uma vez pelo app e guardada só no servidor.
+- **Geração no servidor**: o app envia o pedido montado; o servidor executa e guarda o resultado. Cada tarefa tem id fixo: se o app fechar no meio, ao voltar ele só busca o resultado (sem gerar nem pagar de novo).
+- **Sincronização**: retrato completo dos dados com versão; baixa ao abrir/voltar, envia 8 s depois de mudanças e ao sair; se os dois aparelhos mudaram, pergunta qual manter. "Apagar tudo" desconecta antes, para não apagar a cópia do servidor.
+- Verificado: `tests/servidor-smoke.mjs` (22 checagens) e `tests/e2e.js` (36 checagens, servidor real + IA simulada + dois aparelhos, recarregar no meio da geração). Não validado: instalação no VPS e IA real.
+
 ### 2.1: cada parte gerada separadamente (10/12/2026) 🟢
 - Em cada tópico/módulo: **Aula completa**, **Micro-aulas** e **Questões** são geradas de forma independente (um pedido à IA por parte; cada uma com "Gerar", "Gerar de novo" e "Ler/Revisar/Simulado"), mais "Gerar o que falta".
 - Na lista de Aulas: chips do que cada tópico já tem e botões "gerar para todos os tópicos que faltam" por tipo (ex.: só micro-aulas de todos os módulos, para quem já estudou e quer revisar).

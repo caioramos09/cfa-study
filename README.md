@@ -14,6 +14,7 @@ Cada parte (aula, micro-aulas, questões) é gerada separadamente, por tópico o
 - Modelos prontos: CFA Level I, II, III e CFP (Planejar). Também dá para criar qualquer curso e pedir à IA os tópicos (a partir do nome, de um edital ou de um sumário).
 - Ao publicar uma versão nova, troque `VERSION` em `sw.js`.
 - Teste: `OUT_DIR=<pasta> node tests/e2e.js` (Playwright, IA simulada).
-- `servidor/` (opcional, Hostinger): `api.php` (contas, IA pela chave do servidor, lotes, sincronização) e `sync.php`. Usados hoje pelo app antigo; o app novo ainda não se conecta a eles.
+- `servidor/estudos.mjs` (opcional, VPS com Docker + Traefik): sincroniza iPhone e Mac e gera conteúdo com o app fechado. Instalar/atualizar no VPS: `curl -fsSL https://caioramos09.github.io/cfa-study/servidor/instalar.sh | bash`; no app, Ajustes → Servidor. Teste: `node tests/servidor-smoke.mjs`.
+- `servidor/api.php` e `sync.php`: versões antigas (hospedagem PHP), usadas só pelo app em `/legado/`.
 
 Roadmap: [ROADMAP.md](ROADMAP.md)

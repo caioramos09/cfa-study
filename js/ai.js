@@ -1,6 +1,7 @@
 // IA (Claude): aula completa, micro-aulas, questões e sugestão de tópicos.
 import Anthropic from '../vendor/anthropic.mjs';
-import { settings } from './store.js';
+import { settings, uid } from './store.js';
+import { serverOn, serverGenerate, ServerDrop } from './server.js';
 
 export const MODELS = [
   ['claude-opus-5-5', 'Opus 5.5 · melhor qualidade'],
@@ -27,15 +28,29 @@ function friendly(e, got, t0) {
 }
 
 // Chamada com resposta estruturada (JSON), em streaming, com troca automática de modelo (exceto Haiku).
-async function call({ system, user, schema, maxTokens = 24000, effort = 'medium', onText }) {
+// Com o servidor conectado, o pedido roda lá (continua mesmo com o app fechado); jobId evita gerar duas vezes.
+async function call({ system, user, schema, maxTokens = 24000, effort = 'medium', onText, jobId }) {
   const s = settings.get();
-  if (!s.apiKey) throw new Error('Coloque sua chave da API nos ajustes (engrenagem no topo).');
   const body = { model: s.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }], output_config: { effort, format: { type: 'json_schema', schema } } };
+  const haiku = s.model.startsWith('claude-haiku');
+  if (serverOn()) {
+    let out;
+    try {
+      out = await serverGenerate(jobId || uid(), haiku ? body : { ...body, fallbacks: 'default' }, haiku ? [] : ['server-side-fallback-2026-07-01'], onText);
+    } catch (e) {
+      if (e instanceof ServerDrop) throw e;
+      throw new Error(e.message);
+    }
+    if (out.stop === 'refusal') throw new Error('O modelo recusou este pedido.');
+    if (out.stop === 'max_tokens') throw new Error('A resposta ficou longa demais e foi cortada. Tente de novo.');
+    return JSON.parse(out.text);
+  }
+  if (!s.apiKey) throw new Error('Coloque sua chave da API nos ajustes (engrenagem no topo).');
   const t0 = Date.now();
   let got = 0;
   try {
     const c = client();
-    const stream = s.model.startsWith('claude-haiku')
+    const stream = haiku
       ? c.messages.stream(body)
       : c.beta.messages.stream({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
     stream.on('text', (_, snap) => { got = snap.length; onText?.(got); });
@@ -74,7 +89,7 @@ Write everything in ${LANGS[course.lang] || LANGS.pt}. Use **bold** for key term
 }
 
 // Aula completa: ensina do zero ao nível de prova.
-export async function generateLesson(course, topic, all, onProgress) {
+export async function generateLesson(course, topic, all, onProgress, jobId) {
   return call({
     system: `You are an outstanding teacher writing the complete lesson of one topic of a course, for a learner preparing for an exam. Teach from the foundations to exam level, as a great textbook chapter would, but tighter. Rules:
 - "summary": 2-3 sentences: what this topic is and why it matters.
@@ -90,11 +105,12 @@ export async function generateLesson(course, topic, all, onProgress) {
     user: context(course, topic, all),
     schema: LESSON_SCHEMA,
     onText: onProgress && ((n) => onProgress(Math.min(0.97, n / 16000))),
+    jobId,
   });
 }
 
 // Micro-aulas: ideias curtas para lembrar (revisão de quem já estudou). Não precisam da aula completa.
-export async function generateMicros(course, topic, all, onProgress) {
+export async function generateMicros(course, topic, all, onProgress, jobId) {
   const data = await call({
     system: `You create micro-lessons for REVIEW: the learner has already studied this topic and needs to remember it for the exam.
 - "micros": 8-14 micro-lessons covering the most testable ideas of the topic, from the most important to the least. Each is about ONE idea: "title" (short); "points": 2-4 bullets of at most 25 words each, dense and exam-oriented (definitions, rules, numbers, exceptions, formulas); "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences.`,
@@ -102,12 +118,13 @@ export async function generateMicros(course, topic, all, onProgress) {
     schema: S({ micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str }) } }),
     maxTokens: 12000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 8000))),
+    jobId,
   });
   return (data.micros || []).filter((m) => m.question && m.answer);
 }
 
 // Questões no estilo da prova, para os simulados.
-export async function generateQuestions(course, topic, all, onProgress) {
+export async function generateQuestions(course, topic, all, onProgress, jobId) {
   const n = Math.min(5, Math.max(3, +course.options || 4));
   const data = await call({
     system: `You write exam-style multiple-choice questions on one topic.
@@ -116,6 +133,7 @@ export async function generateQuestions(course, topic, all, onProgress) {
     schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] } }) } }),
     maxTokens: 16000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 11000))),
+    jobId,
   });
   return (data.questions || []).filter((q) => Array.isArray(q.options) && q.options.length >= 2 && q.correct >= 0 && q.correct < q.options.length);
 }

@@ -246,6 +246,81 @@ function sse(text) {
     return [k, !!(await c.match('./vendor/katex/katex.min.js')), !!(await c.match('./js/main.js'))].join(' ');
   });
   check(/^estudos2-v\d+ true true$/.test(sw), `funciona offline: service worker com o app no cache (${sw})`);
+  // ---- 12. Servidor pessoal: geração pelo servidor (sobrevive a fechar o app) e sincronização entre aparelhos ----
+  let upCalls = 0, slowNext = 0;
+  const up = http.createServer((rq, rs) => {
+    let b = ''; rq.on('data', (c) => (b += c)); rq.on('end', async () => {
+      upCalls++;
+      const body = JSON.parse(b);
+      if (slowNext) { const ms = slowNext; slowNext = 0; await new Promise((r) => setTimeout(r, ms)); }
+      rs.writeHead(200, { 'content-type': 'text/event-stream' }); rs.end(sse(JSON.stringify(answerFor(body))));
+    });
+  });
+  await new Promise((r) => up.listen(8793, r));
+  const dataDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'estudos-e2e-'));
+  let srvLog = '';
+  const node = require('child_process').spawn(process.execPath, [path.join(__dirname, '../servidor/estudos.mjs')], { env: { ...process.env, ESTUDOS_DATA: dataDir, PORT: '8794', ESTUDOS_UPSTREAM: 'http://localhost:8793' } });
+  node.stdout.on('data', (d) => (srvLog += d));
+  for (let i = 0; i < 50 && !srvLog.includes('ouvindo'); i++) await new Promise((r) => setTimeout(r, 100));
+  const token = srvLog.match(/código de acesso: (\S+)/)[1];
+  try {
+    await page.goto('http://localhost:8765/#/ajustes');
+    await waitTitle('Ajustes');
+    await page.fill('#sv-url', 'http://localhost:8794');
+    await page.fill('#sv-tk', token);
+    await page.click('[data-act=svon]');
+    await page.waitForSelector('#sv-k');
+    check((await page.textContent('#srv')).includes('Conectado') && (await page.textContent('#srv')).includes('ainda não tem a chave'), 'conecta ao servidor e pede a chave que falta');
+    await page.fill('#sv-k', 'sk-ant-servidor-00000000000000000000');
+    await page.click('[data-act=svkey]');
+    await page.waitForFunction(() => document.getElementById('srv')?.textContent.includes('guardada no servidor'));
+    check(!fs.readFileSync(path.join(dataDir, 'sync.json'), 'utf8').includes('sk-ant'), 'dados enviados ao servidor, sem chave nenhuma');
+
+    // Geração pelo servidor; o app é recarregado no meio (como fechar e abrir de novo).
+    const direct = bodies.length;
+    await page.goto('http://localhost:8765/#/aulas');
+    await page.waitForSelector('.trow');
+    const tid = await page.$$eval('.trow', (as) => as.find((a) => !/\d+ micro-aulas/.test(a.textContent)).getAttribute('href').split('/').pop());
+    await page.goto('http://localhost:8765/#/aula/' + tid);
+    await page.waitForSelector('[data-act=gen][data-k=micros]');
+    slowNext = 2500;
+    await page.click('[data-act=gen][data-k=micros]');
+    await page.waitForFunction(() => document.querySelector('.parts .gen'), null, { timeout: 10000 });
+    await new Promise((r) => setTimeout(r, 600));
+    await page.reload();
+    await page.waitForSelector('.parts a[href^="#/micro/"]', { timeout: 20000 });
+    check(upCalls === 1 && bodies.length === direct, `micro-aulas geradas pelo servidor; recarregar no meio não gera de novo (${upCalls} pedido)`);
+
+    // Segundo aparelho: conecta e recebe tudo.
+    await page.goto('http://localhost:8765/#/ajustes');
+    await page.click('[data-act=svsync]');
+    await page.waitForFunction(() => document.getElementById('toast').textContent.includes('Sincronizado'));
+    const ctx2 = await browser.newContext({ ...devices['iPhone 13'] });
+    const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => errors.push('pageerror(B): ' + e.message));
+    p2.on('console', (m) => { if (m.type() === 'error') errors.push('console(B): ' + m.text()); });
+    await p2.goto('http://localhost:8765/#/ajustes');
+    await p2.waitForSelector('#sv-url');
+    await p2.fill('#sv-url', 'http://localhost:8794');
+    await p2.fill('#sv-tk', token);
+    await p2.click('[data-act=svon]');
+    await p2.waitForFunction(() => document.getElementById('srv')?.textContent.includes('guardada no servidor'));
+    await p2.goto('http://localhost:8765/#/aula/' + tid);
+    await p2.waitForSelector('.parts a[href^="#/micro/"]');
+    check(true, 'segundo aparelho conecta e recebe cursos e micro-aulas');
+    await p2.fill('#t-notes', 'Nota escrita no Mac');
+    await p2.waitForFunction(() => document.getElementById('notes-st')?.textContent.includes('Salvo'));
+    await p2.goto('http://localhost:8765/#/ajustes');
+    await p2.click('[data-act=svsync]');
+    await p2.waitForFunction(() => document.getElementById('toast').textContent.includes('Sincronizado'));
+    await page.click('[data-act=svsync]');
+    await page.waitForFunction(() => document.getElementById('toast').textContent.includes('Sincronizado'));
+    await page.goto('http://localhost:8765/#/aula/' + tid);
+    await page.waitForSelector('#t-notes');
+    check((await page.inputValue('#t-notes')) === 'Nota escrita no Mac', 'anotação feita no outro aparelho chega aqui');
+    await ctx2.close();
+  } finally { node.kill(); up.close(); fs.rmSync(dataDir, { recursive: true, force: true }); }
+
   console.log('ERRORS:', errors);
   if (errors.length) fails.push('erros no console');
   console.log(fails.length ? `FALHOU: ${fails.length}` : 'OK: tudo passou');
