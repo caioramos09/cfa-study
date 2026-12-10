@@ -5,6 +5,29 @@
 
 ---
 
+## ⭐ Versão 2: recomeçada do zero (10/12/2026) 🟢
+
+Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembrar da matéria, ii) aulas maiores e escritas explicando o assunto, iii) simulados, iv) acompanhamento de progresso" e "CFA tem que estar distinto de CFP; são trilhas diferentes".
+
+**O que é o app agora** (raiz do site; o app anterior foi preservado em `/legado/` com todos os dados):
+- **Trilhas e cursos**: cada curso pertence a uma trilha (CFA, CFP, …); o seletor do topo agrupa por trilha. Cada curso tem os próprios tópicos, micro-aulas, questões, simulados e progresso: nada se mistura.
+- **Modelos prontos**: CFA Level I, II, III (matérias do exame, 3 alternativas, 90 s/questão, conteúdo em inglês) e CFP (Planejar: 6 módulos, 4 alternativas, em português). Ou qualquer curso, com tópicos digitados ou sugeridos pela IA (pelo nome, por um edital, ementa ou sumário em PDF).
+- **4 abas**: Micro-aulas · Aulas · Simulados · Progresso. Ajustes na engrenagem.
+- **Aula completa** por tópico (1.500–2.500 palavras, seções, sumário clicável, exemplos, fórmulas com KaTeX, pontos-chave, erros comuns), em fonte de leitura. Material de apoio opcional (colar ou enviar PDF/PPTX/TXT); sem material, a IA escreve pelo conhecimento consagrado.
+- **Micro-aulas** (6–10 por tópico): revisão por recordação (pergunta → tentar lembrar → resposta + micro-aula → nota). Agendamento FSRS; "Não lembrei" volta na mesma sessão.
+- **Simulados**: 5 a 50 questões sorteadas de forma equilibrada entre os tópicos escolhidos, cronômetro pelo ritmo do curso, nota, desempenho por tópico e correção comentada; histórico.
+- **Progresso**: domínio estimado do curso (aula lida 20% + memória 40% + simulados 40%, média dos tópicos), aulas lidas, últimos simulados, dias seguidos, gráfico dos simulados e tabela por tópico.
+- **Importa do app antigo** os cursos e tópicos (o conteúdo gerado lá não é convertido; gere de novo no app novo).
+- **Offline** (service worker `estudos2-v*`, separado do app antigo), backup/importação em JSON.
+
+**Como foi verificado**: `tests/e2e.js` (iPhone simulado, IA simulada): 23 checagens, zero erros no console (importação do app antigo, chave, trilha CFP separada do CFA, geração e leitura da aula com fórmulas e texto escapado, micro-aulas, simulado, progresso, erro de geração, backup, app antigo em `/legado/`, cache offline).
+**Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
+**Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
+
+---
+
+## Histórico da versão 1 (app anterior, hoje em `/legado/`)
+
 ## Visão
 
 Você sobe PDFs ou slides do CFA e o app:

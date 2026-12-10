@@ -1,11 +1,11 @@
 {
   "name": "Estudos",
   "short_name": "Estudos",
-  "description": "Estudo em blocos com repetição espaçada para qualquer prova",
-  "start_url": "./",
+  "description": "Aulas, micro-aulas, simulados e progresso para suas provas",
+  "start_url": "./#/micro",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0f3d2e",
+  "background_color": "#ffffff",
   "theme_color": "#0f3d2e",
   "lang": "pt-BR",
   "icons": [

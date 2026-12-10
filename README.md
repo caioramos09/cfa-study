@@ -1,11 +1,17 @@
 # Estudos
 
-PWA de estudo para qualquer prova (CFA Level I/II/III como modelos prontos; outras criadas do zero ou com a IA a partir do edital): envie PDFs ou slides, o app divide em blocos de ~15 min, gera micro-aulas, flashcards e questões no estilo da prova (via API do Claude) e agenda revisões com FSRS.
+App de estudos (PWA, sem build) para provas e cursos, organizado em **trilhas** (ex.: CFA, CFP) e **cursos** (ex.: CFA Level I, II, III). Em cada tópico, a IA (Claude) gera:
 
-- Sem servidor: tudo roda no navegador, e os dados ficam no aparelho (IndexedDB).
-- A chave da API do Claude é digitada em Ajustes e fica só no aparelho.
-- Publicação: qualquer hospedagem estática (GitHub Pages, Hostinger, Netlify). Precisa ser HTTPS.
-- Ao publicar uma nova versão, troque `VERSION` em `sw.js`.
+1. **Aula completa**: texto longo para ler, com sumário, exemplos e fórmulas.
+2. **Micro-aulas**: ideias curtas para lembrar, revisadas com repetição espaçada (pergunta → resposta → "Não lembrei / Com esforço / Lembrei").
+3. **Questões** para os **simulados** cronometrados, com correção comentada.
+4. **Progresso** por tópico: aula lida, memória das micro-aulas e acerto nos simulados.
+
+- Endereço: https://caioramos09.github.io/cfa-study/ (o app antigo continua em `/legado/`).
+- Dados no aparelho (IndexedDB). Backup em Ajustes (engrenagem). A chave da API do Claude fica só no aparelho.
+- Modelos prontos: CFA Level I, II, III e CFP (Planejar). Também dá para criar qualquer curso e pedir à IA os tópicos (a partir do nome, de um edital ou de um sumário).
+- Ao publicar uma versão nova, troque `VERSION` em `sw.js`.
 - Teste: `OUT_DIR=<pasta> node tests/e2e.js` (Playwright, IA simulada).
+- `servidor/` (opcional, Hostinger): `api.php` (contas, IA pela chave do servidor, lotes, sincronização) e `sync.php`. Usados hoje pelo app antigo; o app novo ainda não se conecta a eles.
 
 Roadmap: [ROADMAP.md](ROADMAP.md)
