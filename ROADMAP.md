@@ -25,7 +25,7 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
 ### 2.2: servidor pessoal no VPS (10/12/2026) 🟡 código pronto; falta instalar no VPS
-- `servidor/estudos.mjs` (Node 22, sem dependências) roda num contêiner ao lado do painel-mesa, atrás do Traefik, em `https://<servidor>/estudos`. Instalação/atualização: `curl -fsSL https://caioramos09.github.io/cfa-study/servidor/instalar.sh | bash` (lê rede, entrada e certificado do Traefik a partir do contêiner do painel-mesa).
+- `servidor/estudos.mjs` (Node 22, sem dependências) roda num contêiner ao lado do painel-mesa, atrás do Traefik, em `https://<servidor>/cfa-study` (contêiner e pasta `cfa-study`, para não colidir com outros projetos do mesmo VPS, como o de espanhol). Instalação/atualização: `curl -fsSL https://caioramos09.github.io/cfa-study/servidor/instalar.sh | bash` (lê rede, entrada e certificado do Traefik a partir do contêiner do painel-mesa).
 - Acesso por **código de acesso** (gerado no servidor, mostrado no fim da instalação); login por e-mail descartado (o VPS não tem serviço de e-mail).
 - **Chave da API** enviada uma vez pelo app e guardada só no servidor.
 - **Geração no servidor**: o app envia o pedido montado; o servidor executa e guarda o resultado. Cada tarefa tem id fixo: se o app fechar no meio, ao voltar ele só busca o resultado (sem gerar nem pagar de novo).

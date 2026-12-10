@@ -60,7 +60,7 @@ const server = http.createServer(async (req, res) => {
   cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const url = new URL(req.url, 'http://x');
-  const p = url.pathname.replace(/^\/estudos/, '').replace(/\/+$/, '') || '/';
+  const p = url.pathname.replace(/^\/(cfa-study|estudos)(?=\/|$)/, '').replace(/\/+$/, '') || '/';
   try {
     if (p === '/status') return send(res, 200, { ok: true, app: 'estudos-servidor', v: 1 });
     if (!sameToken(req.headers['x-token'])) {
