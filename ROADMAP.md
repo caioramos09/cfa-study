@@ -24,6 +24,17 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 2.3: trilha gamificada (10/12/2026) 🟢
+Decisões do usuário: tom discreto (animação só nas conquistas), módulos livres, meta de 20 revisões/dia.
+- **Meta do dia** (anel 0/20) e **sequência de dias** 🔥 na aba Micro-aulas e no fim de cada sessão.
+- **Revisão em cartas**: cada micro-aula é uma carta com a cor do módulo e um nível que sobe com a memória (FSRS): Nova → Bronze (revisada) → Prata (memória de 7+ dias) → Ouro (30+ dias). **Combo** de "Lembrei" seguidos.
+- **Trilha** (aba que era Progresso): estações por módulo com 3 estrelas (todas revisadas · memória ≥ 80% · **desafio do módulo** ≥ 70%), contagem de cartas por nível e atalhos (Revisar, Álbum, Desafio). O progresso detalhado continua abaixo.
+- **Desafio do módulo**: mini-simulado de até 10 questões só daquele módulo, cronometrado.
+- **Álbum** de cartas por módulo.
+- **14 conquistas** calculadas do histórico (nada novo a guardar); as novas aparecem no fim da sessão.
+- A recompensa vem da memória e dos acertos, não do volume de cliques.
+- Verificado: `tests/e2e.js` (44 checagens, zero erros). Não validado no iPhone real.
+
 ### 2.2: servidor pessoal no VPS (10/12/2026) 🟡 código pronto; falta instalar no VPS
 - `servidor/estudos.mjs` (Node 22, sem dependências) roda num contêiner ao lado do painel-mesa, atrás do Traefik, em `https://<servidor>/estudos`. Instalação/atualização: `curl -fsSL https://caioramos09.github.io/cfa-study/servidor/instalar.sh | bash` (lê rede, entrada e certificado do Traefik a partir do contêiner do painel-mesa).
 - Acesso por **código de acesso** (gerado no servidor, mostrado no fim da instalação); login por e-mail descartado (o VPS não tem serviço de e-mail).

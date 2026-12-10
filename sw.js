@@ -1,8 +1,8 @@
 // Service worker do Estudos: guarda o app para uso offline. Troque VERSION a cada publicação.
-const VERSION = 'estudos2-v3';
+const VERSION = 'estudos2-v4';
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/main.js', './js/store.js', './js/ai.js', './js/render.js', './js/fsrs.js', './js/ingest.js', './js/server.js',
+  './js/main.js', './js/store.js', './js/ai.js', './js/render.js', './js/fsrs.js', './js/ingest.js', './js/server.js', './js/game.js',
   './vendor/anthropic.mjs', './vendor/pdf.min.mjs', './vendor/pdf.worker.min.mjs', './vendor/jszip.min.js',
   './vendor/katex/katex.min.js', './vendor/katex/katex.min.css', './vendor/katex/fonts/KaTeX_AMS-Regular.woff2', './vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff2', './vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff2', './vendor/katex/fonts/KaTeX_Fraktur-Bold.woff2', './vendor/katex/fonts/KaTeX_Fraktur-Regular.woff2', './vendor/katex/fonts/KaTeX_Main-Bold.woff2', './vendor/katex/fonts/KaTeX_Main-BoldItalic.woff2', './vendor/katex/fonts/KaTeX_Main-Italic.woff2', './vendor/katex/fonts/KaTeX_Main-Regular.woff2', './vendor/katex/fonts/KaTeX_Math-BoldItalic.woff2', './vendor/katex/fonts/KaTeX_Math-Italic.woff2', './vendor/katex/fonts/KaTeX_SansSerif-Bold.woff2', './vendor/katex/fonts/KaTeX_SansSerif-Italic.woff2', './vendor/katex/fonts/KaTeX_SansSerif-Regular.woff2', './vendor/katex/fonts/KaTeX_Script-Regular.woff2', './vendor/katex/fonts/KaTeX_Size1-Regular.woff2', './vendor/katex/fonts/KaTeX_Size2-Regular.woff2', './vendor/katex/fonts/KaTeX_Size3-Regular.woff2', './vendor/katex/fonts/KaTeX_Size4-Regular.woff2', './vendor/katex/fonts/KaTeX_Typewriter-Regular.woff2',
   './vendor/fonts/schibsted-grotesk-latin-400-normal.woff2', './vendor/fonts/schibsted-grotesk-latin-600-normal.woff2', './vendor/fonts/schibsted-grotesk-latin-800-normal.woff2', './vendor/fonts/schibsted-grotesk-latin-ext-400-normal.woff2', './vendor/fonts/schibsted-grotesk-latin-ext-600-normal.woff2', './vendor/fonts/schibsted-grotesk-latin-ext-800-normal.woff2',

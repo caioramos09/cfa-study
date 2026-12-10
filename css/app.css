@@ -169,3 +169,51 @@ details.sub { margin: 10px 0; }
 .pact { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .card.note { display: block; color: var(--ink); text-decoration: none; }
 .card.note p { margin: 6px 0 0; white-space: normal; }
+
+/* v2.3: gamificação discreta (trilha, estrelas, cartas, conquistas) */
+:root { --gold: #c9a227; --silver: #8d99a6; --bronze: #b0743c; }
+.goal { display: flex; align-items: center; gap: 14px; }
+.goal b { display: block; }
+.goal p { margin: 2px 0 0; }
+.ring { flex: none; }
+.rtxt { font: 800 18px/1 inherit; fill: var(--ink); }
+.end .ring { display: block; margin: 0 auto 10px; }
+.end .rtxt { font-size: 26px; }
+.tier { display: inline-block; font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); background: var(--bg); white-space: nowrap; }
+.tier.t-bronze { color: var(--bronze); border-color: color-mix(in srgb, var(--bronze) 45%, var(--line)); }
+.tier.t-prata { color: var(--silver); border-color: color-mix(in srgb, var(--silver) 55%, var(--line)); }
+.tier.t-ouro { color: #8a6d0f; background: color-mix(in srgb, var(--gold) 18%, var(--bg)); border-color: var(--gold); }
+.playcard { border-top: 5px solid var(--mc, var(--accent)); }
+.playcard .kicker { color: var(--mc, var(--muted)); }
+.combo { font-size: .8rem; font-weight: 700; color: var(--accent); }
+.win { font-weight: 700; color: #8a6d0f; }
+.stars { letter-spacing: 2px; white-space: nowrap; }
+.stars i { font-style: normal; color: var(--line); font-size: 1.05rem; }
+.stars i.on { color: var(--gold); }
+.trail { list-style: none; padding: 0; margin: 16px 0; position: relative; }
+.trail::before { content: ''; position: absolute; left: 17px; top: 18px; bottom: 18px; width: 3px; background: var(--line); border-radius: 2px; }
+.station { position: relative; display: flex; gap: 12px; padding: 8px 0 14px; }
+.station .dot { position: relative; z-index: 1; flex: none; width: 37px; height: 37px; border-radius: 99px; display: grid; place-items: center; font-weight: 800; background: var(--bg); color: var(--mc); border: 3px solid var(--mc); }
+.station.full .dot { background: var(--mc); color: #fff; }
+.sbody { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--mc); border-radius: 14px; padding: 10px 12px; }
+.sbody p { margin: 4px 0; }
+.coll { display: flex; gap: 4px; }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.badge { display: flex; flex-direction: column; gap: 2px; padding: 10px; border-radius: 14px; border: 1px dashed var(--line); color: var(--muted); font-size: .8rem; }
+.badge b { color: var(--muted); font-size: .9rem; }
+.badge.ok { border-style: solid; border-color: color-mix(in srgb, var(--gold) 55%, var(--line)); background: color-mix(in srgb, var(--gold) 8%, var(--card)); }
+.badge.ok b { color: var(--ink); }
+.medal { font-size: 1.3rem; }
+.card.badge.new { flex-direction: row; align-items: center; gap: 12px; border-style: solid; border-color: var(--gold); animation: pop .6s cubic-bezier(.2, 1.6, .4, 1) both; }
+.card.badge.new b { color: var(--ink); }
+.card.badge.new p { margin: 2px 0 0; }
+@keyframes pop { 0% { transform: scale(.7); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .card.badge.new { animation: none; } }
+.album { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
+.pcard { background: var(--card); border: 1px solid var(--line); border-top: 4px solid var(--mc); border-radius: 14px; padding: 10px; }
+.pcard summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.pcard summary::-webkit-details-marker { display: none; }
+.pcard ul { margin: 8px 0 0; padding-left: 18px; font-size: .85rem; }
+.pcard.t-new { opacity: .65; }
+.pcard.t-ouro { border-color: var(--gold); box-shadow: 0 0 0 1px color-mix(in srgb, var(--gold) 40%, transparent) inset; }
+@media (prefers-color-scheme: dark) { .tier.t-ouro, .win { color: var(--gold); } .station.full .dot { color: #0e1311; } }

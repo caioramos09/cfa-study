@@ -160,9 +160,11 @@ function sse(text) {
   await page.click('#tabs a[data-tab=micro]');
   await waitTitle('Micro-aulas');
   check((await page.textContent('.hero .big')).trim() === '3', 'micro-aulas do tópico gerado estão para revisar hoje');
+  check((await page.textContent('.goal')).includes('Meta do dia: 0 de 20') && !!(await page.$('.goal svg.ring')), 'meta do dia (0/20) com anel de progresso');
   await page.click('[data-act=start]');
   await page.waitForSelector('[data-act=show]');
   check((await page.textContent('.flash')).includes('Pergunta') && !(await page.$('.ans')), 'revisão mostra a pergunta antes da resposta');
+  check(!!(await page.$('.playcard .tier.t-new')) && (await page.getAttribute('.playcard', 'style')).includes('--mc'), 'micro-aula aparece como carta do módulo (nível "Nova")');
   await page.click('[data-act=show]');
   await page.screenshot({ path: path.join(OUT, 'v2-4-micro.png'), fullPage: true });
   await page.click('[data-act=grade][data-g="1"]');
@@ -171,8 +173,11 @@ function sse(text) {
     if (!(await page.$('[data-act=show]'))) break;
     await page.click('[data-act=show]'); await page.click('[data-act=grade][data-g="3"]');
   }
-  await page.waitForSelector('.hero');
-  check((await page.textContent('.hero')).includes('revisada'), '"não lembrei" volta na mesma sessão; sessão termina');
+  await page.waitForSelector('.end');
+  const endTxt = await page.textContent('main');
+  check(endTxt.includes('4 revisão(ões)') && endTxt.includes('Faltam 16 para a meta'), '"não lembrei" volta na mesma sessão; resumo com a meta do dia');
+  check((await page.textContent('.card.badge.new')).includes('Primeiro passo') && endTxt.includes('subiram de nível'), 'conquista nova aparece no fim da sessão; cartas sobem de nível');
+  await page.screenshot({ path: path.join(OUT, 'v2-4b-fim-sessao.png'), fullPage: true });
 
   // ---- 6. Simulado ----
   await page.click('#tabs a[data-tab=sim]');
@@ -193,7 +198,28 @@ function sse(text) {
 
   // ---- 7. Progresso ----
   await page.click('#tabs a[data-tab=prog]');
-  await waitTitle('Progresso');
+  await waitTitle('Trilha');
+  check((await page.$$('.station')).length === 6 && (await page.$$('.station:first-child .stars i.on')).length === 2, 'trilha com 6 módulos; módulo 1 com 2 estrelas (revisado + memória)');
+  check((await page.$$('.badge.ok')).length >= 1 && (await page.textContent('.badges')).includes('Primeiro passo'), 'conquistas na trilha');
+  await page.click('.station:first-child [data-act=challenge]');
+  await page.waitForSelector('#clock');
+  check((await page.textContent('main')).includes('Desafio · 1 de 6'), 'desafio do módulo abre um mini-simulado do módulo');
+  for (let i = 0; i < 6; i++) {
+    await page.locator('[data-act=ans]').nth(1).click();
+    if (await page.$('[data-act=next]')) await page.click('[data-act=next]'); else await page.click('[data-act=finish]');
+  }
+  await page.waitForSelector('.win');
+  check((await page.textContent('.hero')).includes('100%'), 'desafio com 70%+ dá a terceira estrela');
+  await page.click('#tabs a[data-tab=prog]');
+  await waitTitle('Trilha');
+  check(!!(await page.$('.station.full:first-child')) && (await page.textContent('.badges .badge.ok:has-text("Módulo completo")')).length > 0, 'módulo com 3 estrelas e conquista "Módulo completo"');
+  await page.screenshot({ path: path.join(OUT, 'v2-6a-trilha.png'), fullPage: true });
+  await page.click('.station:first-child a[href^="#/album/"]');
+  await page.waitForSelector('.album');
+  check((await page.$$('.pcard')).length === 3 && (await page.$$('.pcard .tier.t-bronze')).length === 3, 'álbum: 3 cartas, todas bronze depois da primeira revisão');
+  await page.screenshot({ path: path.join(OUT, 'v2-6b-album.png'), fullPage: true });
+  await page.click('#tabs a[data-tab=prog]');
+  await waitTitle('Trilha');
   const prog = await page.textContent('main');
   check(prog.includes('1/6') && prog.includes('domínio estimado') && prog.includes('memória') && /\d+%/.test(await page.textContent('.ready .big')), 'progresso: domínio, aulas lidas, memória e simulados por tópico');
   await page.screenshot({ path: path.join(OUT, 'v2-6-progresso.png'), fullPage: true });
@@ -225,7 +251,7 @@ function sse(text) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'estudos2-backup.json'); await dl.saveAs(bk);
   const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
-  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 3 && bj.attempts.length === 1, 'backup exporta cursos, micro-aulas e simulados');
+  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 3 && bj.attempts.length === 2, 'backup exporta cursos, micro-aulas, simulado e desafio');
   await page.setInputFiles('input[data-change=import]', bk);
   await page.waitForSelector('.trow');
   check((await idb(async (all) => (await all('courses')).length)) === 3, 'backup importado de volta');
