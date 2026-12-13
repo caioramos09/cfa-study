@@ -94,7 +94,7 @@ function sse(text) {
   check((await page.textContent('main')).includes('Seus cursos do app antigo'), 'primeiro uso: oferece importar os cursos do app antigo');
   await page.screenshot({ path: path.join(OUT, 'v2-1-onboarding.png'), fullPage: true });
   await page.click('[data-act=importold]');
-  await page.waitForSelector('.trow');
+  await page.waitForSelector('.card.src');
   const c1 = await idb(async (all) => ({ courses: await all('courses'), topics: await all('topics') }));
   check(c1.courses.length === 2 && c1.courses.find((c) => c.name === 'CFA Level II').track === 'CFA' && c1.topics.length === 4, 'importa cursos e tópicos do app antigo (trilha CFA detectada)');
 
@@ -111,134 +111,167 @@ function sse(text) {
   await page.selectOption('.pick', '__new');
   await waitTitle('Novo curso');
   await page.click('[data-act=tpl][data-k=cfp]');
-  check((await page.inputValue('#c-topics')).split('\n').length === 6 && (await page.inputValue('#c-track')) === 'CFP', 'modelo CFP preenche trilha e 6 tópicos');
+  check((await page.inputValue('#c-topics')).split('\n').length === 6 && (await page.inputValue('#c-track')) === 'CFP', 'modelo CFP preenche trilha e 6 módulos');
   await page.click('[data-act=save]');
-  await waitTitle('CFP (Planejar)');
+  await waitTitle('Fontes');
   const groups = await page.$$eval('.pick optgroup', (g) => g.map((x) => x.label + ':' + [...x.querySelectorAll('option')].map((o) => o.textContent).join('|')));
   check(groups.some((g) => g.startsWith('CFA:') && g.includes('CFA Level II')) && groups.some((g) => g === 'CFP:CFP (Planejar)'), `trilhas separadas no seletor (${groups.join(' · ')})`);
-  check((await page.$$('.trow')).length === 6 && !(await page.textContent('main')).includes('Quantitative'), 'curso CFP mostra só os tópicos dele');
-  await page.screenshot({ path: path.join(OUT, 'v2-2-aulas.png'), fullPage: true });
+  check((await page.$$('.card.src')).length === 6 && !(await page.textContent('main')).includes('Quantitative'), 'Fontes do CFP mostram só os módulos dele');
+  check((await page.$$('.addb')).length === 3 && (await page.textContent('[data-act=bulk]')).includes('6 módulos vazios'), 'Fontes: adicionar PDF, Texto ou IA; gerar os módulos vazios');
+  await page.screenshot({ path: path.join(OUT, 'v3-1-fontes.png'), fullPage: true });
 
-  // ---- 4. Gerar cada parte separadamente, anotações e leitura ----
-  check((await page.textContent('[data-act=bulk][data-k=micros]')).includes('(6)'), 'botão para gerar micro-aulas de todos os tópicos');
-  await page.click('.trow');
-  await page.waitForSelector('.parts');
-  await page.click('details.sub summary');
-  await page.fill('#t-src', 'Material: valor presente e taxa de desconto. '.repeat(20));
-  await page.click('[data-act=gen][data-k=micros]');
-  await page.waitForSelector('.parts a[href^="#/micro/"]', { timeout: 20000 });
-  check(!bodies.some((b) => b.body.output_config.format.schema.properties.sections) && !!(await page.$('[data-act=gen][data-k=lesson]')) && !(await page.$('.parts a[href^="#/ler/"]')), 'gera só as micro-aulas, sem a aula');
+  // ---- 4. Adicionar uma fonte (texto) a um módulo: gera objetivos, questões e aula ----
+  await page.click('a[href="#/fonte/texto"]');
+  await waitTitle('Adicionar texto');
+  await page.fill('#f-name', 'Apostila CFP');
+  await page.fill('#f-text', 'Material: valor presente e taxa de desconto. '.repeat(20));
+  await page.click('[data-act=fgo]');
+  await waitTitle('Fontes');
+  await page.waitForFunction(() => document.querySelector('.card.src')?.textContent.includes('aula completa'), null, { timeout: 30000 });
+  const src1 = await page.textContent('.card.src');
+  check(src1.includes('Apostila CFP') && src1.includes('3 objetivos') && src1.includes('6 questões'), 'fonte vira objetivos, questões e aula do módulo');
+  const kinds = bodies.map((b) => Object.keys(b.body.output_config.format.schema.properties)[0]).filter((k) => ['micros', 'questions', 'summary'].includes(k));
+  check(kinds.join(',') === 'micros,questions,summary', `objetivos e questões são gerados antes da aula (${kinds.join(',')})`);
   const microReq = bodies.find((b) => b.body.output_config.format.schema.properties.micros);
-  check(microReq.body.messages[0].content.includes('<source') && !microReq.body.output_config.format.schema.properties.questions, 'micro-aulas usam o material e vêm num pedido próprio');
+  check(microReq.body.messages[0].content.includes('<source') && !!microReq.body.output_config.format.schema.properties.micros.items.properties.source, 'objetivos usam o material e pedem a fonte de cada item');
+  const qReq = bodies.find((b) => b.body.output_config.format.schema.properties.questions);
+  check(qReq.body.system.includes('exactly 4 "options"') && !!qReq.body.output_config.format.schema.properties.questions.items.properties.source, 'questões com 4 alternativas (CFP) e fonte');
+  // Página do módulo: anotações, peso, aula
+  await page.click('.card.src');
+  await page.waitForSelector('.parts');
+  check((await page.inputValue('#t-w')) === '16.7', 'peso do módulo (CFP: pesos iguais, editáveis)');
   await page.fill('#t-notes', 'Lembrar: PV cai quando a taxa sobe.');
   await page.waitForFunction(() => document.getElementById('notes-st')?.textContent.includes('Salvo'));
-  await page.click('[data-act=genmissing]');
-  await page.waitForSelector('.parts a[href^="#/ler/"]', { timeout: 20000 });
-  await page.waitForFunction(() => document.querySelector('.parts')?.textContent.includes('questões para os simulados'), null, { timeout: 20000 });
-  check((await page.inputValue('#t-notes')).includes('PV cai'), 'anotação salva e mantida após gerar');
-  const qReq = bodies.find((b) => b.body.output_config.format.schema.properties.questions);
-  check(qReq.body.system.includes('exactly 4 "options"'), 'questões com o nº de alternativas do curso (4 no CFP)');
-  await page.screenshot({ path: path.join(OUT, 'v2-3-topico.png'), fullPage: true });
   await page.click('.parts a[href^="#/ler/"]');
   await page.waitForSelector('article.lesson');
   const art = await page.textContent('article.lesson');
   check(art.includes('A ideia central') && art.includes('Para levar') && art.includes('Erros comuns') && !!(await page.$('nav.toc')), 'aula completa com seções, sumário, pontos-chave e erros comuns');
   check((await page.$$('article .katex')).length >= 2 && !(await page.$('article img')) && (await page.$$eval('article b', (e) => e.map((x) => x.textContent))).includes('taxa de desconto'), 'fórmulas desenhadas, negrito permitido e HTML da IA escapado');
   const lessonReq = bodies.find((b) => b.body.output_config.format.schema.properties.sections);
-  check(lessonReq.body.messages[0].content.includes('<source') && lessonReq.body.messages[0].content.includes('Brazilian Portuguese') && lessonReq.body.fallbacks === 'default', 'pedido da aula leva o material, o idioma e a troca automática de modelo');
+  check(lessonReq.body.messages[0].content.includes('Brazilian Portuguese') && lessonReq.body.fallbacks === 'default', 'pedido da aula leva o idioma e a troca automática de modelo');
   await page.click('[data-act=read]');
   await page.waitForFunction(() => document.querySelector('.done')?.textContent.includes('Lida em'));
-  check(true, 'marcar aula como lida');
   await page.goto('http://localhost:8765/#/notas');
   await waitTitle('Minhas anotações');
-  check((await page.textContent('main')).includes('PV cai quando a taxa sobe'), 'página com todas as anotações do curso');
-  await page.goto('http://localhost:8765/#/aulas');
-  await page.waitForSelector('.chips');
-  check((await page.textContent('.topics li')).includes('3 micro-aulas') && (await page.textContent('[data-act=bulk][data-k=micros]')).includes('(5)'), 'lista mostra o que cada tópico já tem');
+  check((await page.textContent('main')).includes('PV cai quando a taxa sobe'), 'anotações do módulo salvas e listadas');
 
-  // ---- 5. Micro-aulas: pergunta → resposta → nota ----
-  await page.click('#tabs a[data-tab=micro]');
-  await waitTitle('Micro-aulas');
-  check((await page.textContent('.hero .big')).trim() === '3', 'micro-aulas do tópico gerado estão para revisar hoje');
-  check((await page.textContent('.goal')).includes('Meta do dia: 0 de 20') && !!(await page.$('.goal svg.ring')), 'meta do dia (0/20) com anel de progresso');
+  // ---- 5. Hoje → Sessão mista (objetivos novos, questões com confiança, revisões) ----
+  await page.click('#tabs a[data-tab=hoje]');
+  await page.waitForSelector('.sess');
+  const hoje = await page.textContent('main');
+  check(/Bom dia|Boa tarde|Boa noite/.test(hoje) && hoje.includes('0 revisões · 3 objetivos novos · 3 questões mistas') && hoje.includes('Prontidão') && hoje.includes('para calibrar'), 'Hoje: saudação, prontidão (ainda sem dados) e sessão de hoje');
+  await page.screenshot({ path: path.join(OUT, 'v3-2-hoje.png'), fullPage: true });
   await page.click('[data-act=start]');
-  await page.waitForSelector('[data-act=show]');
-  check((await page.textContent('.flash')).includes('Pergunta') && !(await page.$('.ans')), 'revisão mostra a pergunta antes da resposta');
-  check(!!(await page.$('.playcard .tier.t-new')) && (await page.getAttribute('.playcard', 'style')).includes('--mc'), 'micro-aula aparece como carta do módulo (nível "Nova")');
-  await page.click('[data-act=show]');
-  await page.screenshot({ path: path.join(OUT, 'v2-4-micro.png'), fullPage: true });
-  await page.click('[data-act=grade][data-g="1"]');
-  for (let i = 0; i < 8; i++) {
-    await page.waitForSelector('[data-act=show], .hero');
-    if (!(await page.$('[data-act=show]'))) break;
-    await page.click('[data-act=show]'); await page.click('[data-act=grade][data-g="3"]');
+  await page.waitForSelector('.sessbar');
+  check(!(await page.isVisible('#tabs')), 'sessão esconde as abas e mostra a barra "Sessão · itens · pausar"');
+  let nQ = 0, nRev = 0, sawConf = false, sawSrc = false, paused = false;
+  for (let i = 0; i < 25; i++) {
+    await page.waitForSelector('[data-act=got], [data-act=confirm], [data-act=show], .end');
+    if (await page.$('.end')) break;
+    if (await page.$('[data-act=got]')) {
+      if (!paused) { // pausa no meio e continua pelo Hoje
+        paused = true;
+        await page.click('[data-act=pause]');
+        await page.waitForSelector('[data-act=resume]');
+        await page.click('[data-act=resume]');
+        await page.waitForSelector('[data-act=got]');
+      }
+      await page.$eval('[data-act=got]', (b) => b.click()); await page.waitForFunction((n) => !document.querySelector('[data-act=got]') || document.querySelector('.sesshead')?.textContent !== n, await page.textContent('.sesshead')); continue;
+    }
+    if (await page.$('[data-act=confirm]')) {
+      sawConf = sawConf || (await page.$$('.conf button')).length === 3;
+      sawSrc = sawSrc || (await page.textContent('.srcchip')).includes('Apostila CFP');
+      if (nQ === 0) await page.screenshot({ path: path.join(OUT, 'v3-3-questao.png'), fullPage: true });
+      await page.click('.conf button[data-c="2"]');
+      await page.locator('[data-act=pick]', { hasText: nQ === 0 ? '90,9' : '100' }).click();
+      await page.click('[data-act=confirm]');
+      await page.waitForSelector('[data-act=next]');
+      nQ++;
+      await page.click('[data-act=next]'); continue;
+    }
+    await page.click('[data-act=show]');
+    await page.click(`[data-act=grade][data-g="${nRev === 0 ? 1 : 3}"]`);
+    nRev++;
   }
   await page.waitForSelector('.end');
   const endTxt = await page.textContent('main');
-  check(endTxt.includes('4 revisão(ões)') && endTxt.includes('Faltam 16 para a meta'), '"não lembrei" volta na mesma sessão; resumo com a meta do dia');
-  check((await page.textContent('.card.badge.new')).includes('Primeiro passo') && endTxt.includes('subiram de nível'), 'conquista nova aparece no fim da sessão; cartas sobem de nível');
-  await page.screenshot({ path: path.join(OUT, 'v2-4b-fim-sessao.png'), fullPage: true });
+  check(sawConf && sawSrc && nQ === 3, 'questões pedem a confiança antes e mostram a fonte');
+  check(paused, 'pausar guarda a sessão e "Continuar" volta de onde parou');
+  check(endTxt.includes('Sessão concluída') && endTxt.includes('4 revisões') && endTxt.includes('2/3 questões certas') && endTxt.includes('1 erro(s) com "certeza"'), 'fim da sessão: revisões (com "não lembrei" repetido), acertos e erros com certeza');
+  check((await page.textContent('.card.badge.new')).includes('Primeiro passo'), 'conquista nova aparece no fim da sessão');
+  await page.screenshot({ path: path.join(OUT, 'v3-4-fim.png'), fullPage: true });
+  await page.click('a[href="#/hoje"]');
+  await page.waitForSelector('.loss');
+  const hoje2 = await page.textContent('main');
+  check(hoje2.includes('Onde você mais perde pontos') && hoje2.includes('67%') && hoje2.includes('Meta do dia 4/20') && hoje2.includes('Sessão de hoje feita'), 'Hoje depois da sessão: onde perde pontos, meta do dia e sessão feita');
 
-  // ---- 6. Simulado ----
+  // ---- 6. Simulado (alternativas embaralhadas) ----
   await page.click('#tabs a[data-tab=sim]');
   await waitTitle('Simulados');
   await page.selectOption('#s-n', '5');
   await page.click('[data-act=start]');
   await page.waitForSelector('#clock');
-  await page.screenshot({ path: path.join(OUT, 'v2-5-sim.png'), fullPage: true });
+  await page.screenshot({ path: path.join(OUT, 'v3-5-sim.png'), fullPage: true });
   for (let i = 0; i < 5; i++) {
-    await page.locator('[data-act=ans]').nth(i < 3 ? 1 : 0).click();
+    await page.locator('[data-act=ans]', { hasText: i < 3 ? '100' : '90,9' }).click();
     if (await page.$('[data-act=next]')) await page.click('[data-act=next]'); else await page.click('[data-act=finish]');
   }
   await page.waitForSelector('.hero .big');
-  check((await page.textContent('.hero .big')).trim() === '60%' && (await page.$$('details.corr')).length === 5, 'simulado: nota, por tópico e correção');
+  check((await page.textContent('.hero .big')).trim() === '60%' && (await page.$$('details.corr')).length === 5, 'simulado: nota, por módulo e correção');
   await page.click('#tabs a[data-tab=sim]');
   await waitTitle('Simulados');
   check((await page.textContent('label:has(#s-wrong)')).includes('(2)'), 'opção "só as que errei" com as 2 erradas');
 
-  // ---- 7. Progresso ----
-  await page.click('#tabs a[data-tab=prog]');
-  await waitTitle('Trilha');
-  check((await page.$$('.station')).length === 6 && (await page.$$('.station:first-child .stars i.on')).length === 2, 'trilha com 6 módulos; módulo 1 com 2 estrelas (revisado + memória)');
-  check((await page.$$('.badge.ok')).length >= 1 && (await page.textContent('.badges')).includes('Primeiro passo'), 'conquistas na trilha');
-  await page.click('.station:first-child [data-act=challenge]');
+  // ---- 7. Mapa de domínio, revisar um objetivo, desafio e progresso ----
+  await page.click('#tabs a[data-tab=mapa]');
+  await waitTitle('Mapa de domínio');
+  check((await page.$$('.mod')).length === 6 && (await page.$$('.mod:first-of-type .tile.t-l')).length === 3 && (await page.textContent('.mod')).includes('peso 16,7%'), 'mapa: 6 módulos com peso; objetivos revisados aparecem como "aprendendo"');
+  await page.screenshot({ path: path.join(OUT, 'v3-6-mapa.png'), fullPage: true });
+  await page.click('.mod .tile');
+  await page.waitForSelector('[data-act=show]');
+  await page.click('[data-act=show]'); await page.click('[data-act=grade][data-g="3"]');
+  await page.waitForSelector('.end');
+  check((await page.textContent('main')).includes('1 micro-aula(s) revisada(s)') || (await page.textContent('main')).includes('1 revis'), 'tocar num quadrado revisa só aquele objetivo');
+  await page.click('[data-act=tomapa]');
+  await waitTitle('Mapa de domínio');
+  await page.click('.mod .modh');
+  await page.waitForSelector('[data-act=challenge]');
+  await page.click('[data-act=challenge]');
   await page.waitForSelector('#clock');
   check((await page.textContent('main')).includes('Desafio · 1 de 6'), 'desafio do módulo abre um mini-simulado do módulo');
   for (let i = 0; i < 6; i++) {
-    await page.locator('[data-act=ans]').nth(1).click();
+    await page.locator('[data-act=ans]', { hasText: '100' }).click();
     if (await page.$('[data-act=next]')) await page.click('[data-act=next]'); else await page.click('[data-act=finish]');
   }
   await page.waitForSelector('.win');
-  check((await page.textContent('.hero')).includes('100%'), 'desafio com 70%+ dá a terceira estrela');
-  await page.click('#tabs a[data-tab=prog]');
-  await waitTitle('Trilha');
-  check(!!(await page.$('.station.full:first-child')) && (await page.textContent('.badges .badge.ok:has-text("Módulo completo")')).length > 0, 'módulo com 3 estrelas e conquista "Módulo completo"');
-  await page.screenshot({ path: path.join(OUT, 'v2-6a-trilha.png'), fullPage: true });
-  await page.click('.station:first-child a[href^="#/album/"]');
-  await page.waitForSelector('.album');
-  check((await page.$$('.pcard')).length === 3 && (await page.$$('.pcard .tier.t-bronze')).length === 3, 'álbum: 3 cartas, todas bronze depois da primeira revisão');
-  await page.screenshot({ path: path.join(OUT, 'v2-6b-album.png'), fullPage: true });
-  await page.click('#tabs a[data-tab=prog]');
-  await waitTitle('Trilha');
+  check((await page.textContent('.hero')).includes('100%'), 'desafio superado com 70% ou mais');
+  await page.goto('http://localhost:8765/#/progresso');
+  await waitTitle('Progresso');
   const prog = await page.textContent('main');
-  check(prog.includes('1/6') && prog.includes('domínio estimado') && prog.includes('memória') && /\d+%/.test(await page.textContent('.ready .big')), 'progresso: domínio, aulas lidas, memória e simulados por tópico');
-  await page.screenshot({ path: path.join(OUT, 'v2-6-progresso.png'), fullPage: true });
+  check(prog.includes('prontidão') && prog.includes('1/6') && prog.includes('Conquistas') && prog.includes('peso 16,7%'), 'progresso detalhado: prontidão, aulas lidas, módulos e conquistas');
+  await page.click('#tabs a[data-tab=hoje]');
+  await page.waitForSelector('.readiness');
+  check(/\d+%/.test(await page.textContent('.readiness .rtxt')), 'prontidão calibrada depois de 10+ respostas');
+  await page.screenshot({ path: path.join(OUT, 'v3-7-hoje-calibrado.png'), fullPage: true });
 
   // ---- 8. Trocar de curso: CFA não mistura com CFP ----
   await page.selectOption('.pick', { label: 'CFA Level II' });
-  await page.click('#tabs a[data-tab=aulas]');
-  await waitTitle('CFA Level II');
+  await page.click('#tabs a[data-tab=fontes]');
+  await waitTitle('Fontes');
   const cfa = await page.textContent('main');
-  check(cfa.includes('Quantitative Methods') && !cfa.includes('Planejamento') && cfa.includes('0 aula(s)'), 'CFA Level II tem só os tópicos e o progresso dele');
-  await page.click('#tabs a[data-tab=micro]');
-  await waitTitle('Micro-aulas');
-  check((await page.textContent('.hero .big')).trim() === '0', 'micro-aulas do CFP não aparecem no CFA');
+  check(cfa.includes('Quantitative Methods') && !cfa.includes('Planejamento') && !cfa.includes('Apostila'), 'CFA Level II tem só os módulos dele');
+  await page.click('#tabs a[data-tab=mapa]');
+  await waitTitle('Mapa de domínio');
+  check((await page.textContent('main')).includes('peso 12,5%') && !(await page.$('.tile')), 'pesos oficiais do CFA no mapa; objetivos do CFP não aparecem');
+  await page.click('#tabs a[data-tab=hoje]');
+  await page.waitForSelector('.sess');
+  check((await page.textContent('.sess')).includes('Adicione uma fonte'), 'Hoje do CFA sem conteúdo convida a adicionar fonte');
 
-  // ---- 9. Erro de geração aparece no tópico ----
-  await page.click('#tabs a[data-tab=aulas]');
-  await waitTitle('CFA Level II');
+  // ---- 9. Erro de geração aparece no módulo ----
+  await page.click('#tabs a[data-tab=fontes]');
+  await waitTitle('Fontes');
   failNext = 4; expect401 = true;
-  await page.click('.trow');
+  await page.click('.card.src');
   await page.waitForSelector('[data-act=gen][data-k=lesson]');
   await page.click('[data-act=gen][data-k=lesson]');
   await page.waitForSelector('.part .st.bad', { timeout: 20000 });
@@ -251,9 +284,9 @@ function sse(text) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'estudos2-backup.json'); await dl.saveAs(bk);
   const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
-  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 3 && bj.attempts.length === 2, 'backup exporta cursos, micro-aulas, simulado e desafio');
+  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 3 && bj.attempts.length === 2, 'backup exporta cursos, objetivos, simulado e desafio');
   await page.setInputFiles('input[data-change=import]', bk);
-  await page.waitForSelector('.trow');
+  await page.waitForSelector('.card.src');
   check((await idb(async (all) => (await all('courses')).length)) === 3, 'backup importado de volta');
 
   // ---- 11. App antigo continua acessível ----
@@ -304,9 +337,9 @@ function sse(text) {
 
     // Geração pelo servidor; o app é recarregado no meio (como fechar e abrir de novo).
     const direct = bodies.length;
-    await page.goto('http://localhost:8765/#/aulas');
-    await page.waitForSelector('.trow');
-    const tid = await page.$$eval('.trow', (as) => as.find((a) => !/\d+ micro-aulas/.test(a.textContent)).getAttribute('href').split('/').pop());
+    await page.goto('http://localhost:8765/#/fontes');
+    await page.waitForSelector('.card.src');
+    const tid = await page.$$eval('.card.src', (as) => as.find((a) => !/\d+ objetivo/.test(a.textContent)).getAttribute('href').split('/').pop());
     await page.goto('http://localhost:8765/#/aula/' + tid);
     await page.waitForSelector('[data-act=gen][data-k=micros]');
     slowNext = 2500;

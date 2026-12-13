@@ -24,6 +24,17 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 3.0: app no formato do protótipo de handoff (13/12/2026) 🟢
+Pedido do usuário: "o app não tá nada parecido com o que você prometeu" → seguir o protótipo (Hoje · Mapa · Fontes · Simulado), decisões por minha conta.
+- **Hoje**: data, curso e dias até a prova · **Prontidão** (chance estimada de aprovação: acerto por módulo ponderado pelo peso da prova, comparado à nota de corte, com a incerteza pelo nº de respostas; só aparece com 10+ respostas) · **Sessão de hoje** com um botão (revisões vencidas + objetivos novos + questões mistas dos módulos que mais tiram pontos) · **Onde você mais perde pontos** · meta do dia, sequência e conquistas numa linha.
+- **Sessão**: fila única; questão pede a **confiança** antes (Chute / Acho que sei / Certeza) e destaca erro com certeza; **fonte** de cada item; alternativas **embaralhadas** (também nos simulados) para não decorar a posição do gabarito; objetivo novo é lido e volta como pergunta no fim; **pausar** e continuar.
+- **Mapa de domínio**: um bloco por módulo com o **peso** (CFA: ponto médio das faixas oficiais; outros: iguais, editáveis no módulo); cada quadrado é um objetivo (novo · aprendendo · domina · esquecendo, pela memória FSRS); tocar revisa só aquele objetivo; link para o progresso detalhado e conquistas.
+- **Fontes**: adicionar PDF, texto ou "IA sem material" a um módulo (existente ou novo) → objetivos, questões e aula (nessa ordem), no servidor quando conectado.
+- Saíram a aba Trilha, as estrelas e o álbum (o Mapa cumpre esse papel). Ficaram aula completa, anotações e desafio na página do módulo.
+- A IA passa a devolver a fonte de cada objetivo e questão (ex.: "Reading 31, p. 214"), sem inventar páginas.
+- Pendente do protótipo: variações de questões geradas pela IA (hoje: alternativas embaralhadas) e várias fontes por módulo (hoje: uma; gerar de novo substitui).
+- Verificado: `tests/e2e.js` (44 checagens, zero erros) e `tests/servidor-smoke.mjs` (22). Não validado no iPhone real nem com a IA real.
+
 ### 2.3: trilha gamificada (10/12/2026) 🟢
 Decisões do usuário: tom discreto (animação só nas conquistas), módulos livres, meta de 20 revisões/dia.
 - **Meta do dia** (anel 0/20) e **sequência de dias** 🔥 na aba Micro-aulas e no fim de cada sessão.

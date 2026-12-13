@@ -50,19 +50,13 @@ export function bestCombo(log) {
   return best;
 }
 
-// Estrelas do módulo: ⭐ todas as micro-aulas revisadas · ⭐ memória ≥ 80% · ⭐ desafio do módulo ≥ 70%.
-export function moduleState(topic, micros, attempts, now = Date.now()) {
-  const ms = micros.filter((m) => m.topicId === topic.id);
-  const seen = ms.filter((m) => m.state !== 'new');
-  const mem = seen.length ? seen.reduce((a, m) => a + retrievability(m, now), 0) / seen.length : null;
-  const ch = attempts.filter((a) => a.challenge === topic.id);
-  const best = ch.length ? Math.max(...ch.map((a) => a.right / a.total)) : null;
-  const s1 = ms.length > 0 && seen.length === ms.length;
-  const s2 = s1 && mem != null && mem >= 0.8;
-  const s3 = best != null && best >= 0.7;
-  const tiers = { new: 0, bronze: 0, prata: 0, ouro: 0 };
-  for (const m of ms) tiers[tier(m)]++;
-  return { n: ms.length, seen: seen.length, mem, best, stars: [s1, s2, s3], count: s1 + s2 + s3, tiers };
+// Quadrado do Mapa: n = novo · l = aprendendo · d = domina (memória firme por 3+ semanas) · f = esquecendo.
+export function tileOf(m, now = Date.now()) {
+  if (!m || m.state === 'new' || !m.reps) return 'n';
+  const r = retrievability(m, now);
+  if (r < 0.7) return 'f';
+  if (m.s >= 21 && r >= 0.85) return 'd';
+  return 'l';
 }
 
 // Conquistas (calculadas; nada a guardar).
@@ -71,7 +65,7 @@ export function achievements({ log, micros, modules }) {
   const d = daily(log);
   const combo = bestCombo(log);
   const gold = micros.filter((m) => tier(m) === 'ouro').length;
-  const three = modules.filter((x) => x.count === 3).length;
+  const full = modules.filter((x) => x.full).length;
   const all = [
     ['primeira', 'Primeiro passo', 'Faça a primeira revisão', reviews >= 1],
     ['meta', 'Meta do dia', `Faça ${GOAL} revisões num dia`, d.goalDays >= 1],
@@ -85,8 +79,8 @@ export function achievements({ log, micros, modules }) {
     ['mil', '1.000 revisões', 'Some 1.000 revisões', reviews >= 1000],
     ['ouro', 'Primeira de ouro', 'Leve uma carta ao ouro (memória de 30+ dias)', gold >= 1],
     ['ouro50', 'Cofre', '50 cartas de ouro', gold >= 50],
-    ['estrelas', 'Módulo completo', 'Ganhe as 3 estrelas de um módulo', three >= 1],
-    ['trilha', 'Trilha completa', 'Todas as estrelas de todos os módulos', modules.length > 0 && three === modules.length],
+    ['dominio', 'Módulo dominado', 'Deixe todos os quadrados de um módulo verdes', full >= 1],
+    ['mapa', 'Mapa todo verde', 'Domine todos os módulos do curso', modules.length > 0 && full === modules.length],
   ];
   return all.map(([id, name, how, ok]) => ({ id, name, how, ok }));
 }
@@ -96,4 +90,3 @@ export function ring(frac, size = 64, stroke = 8, label = '') {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r, f = Math.max(0, Math.min(1, frac));
   return `<svg class="ring" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--line)" stroke-width="${stroke}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--accent)" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>${label ? `<text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle" class="rtxt">${label}</text>` : ''}</svg>`;
 }
-export const starsHtml = (st) => `<span class="stars" aria-label="${st.filter(Boolean).length} de 3 estrelas">${st.map((on) => `<i class="${on ? 'on' : ''}">★</i>`).join('')}</span>`;

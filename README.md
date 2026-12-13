@@ -1,13 +1,13 @@
 # Estudos
 
-App de estudos (PWA, sem build) para provas e cursos, organizado em **trilhas** (ex.: CFA, CFP) e **cursos** (ex.: CFA Level I, II, III). Em cada tópico, a IA (Claude) gera:
+App de estudos (PWA, sem build) para provas, organizado em **trilhas** (CFA, CFP…) e cursos, com 4 abas:
 
-1. **Aula completa**: texto longo para ler, com sumário, exemplos e fórmulas.
-2. **Micro-aulas**: ideias curtas para lembrar, revisadas com repetição espaçada (pergunta → resposta → "Não lembrei / Com esforço / Lembrei").
-3. **Questões** para os **simulados** cronometrados, com correção comentada.
-4. **Progresso** por tópico: aula lida, memória das micro-aulas e acerto nos simulados.
+1. **Hoje**: prontidão (chance estimada de aprovação), a sessão do dia em um botão e onde você mais perde pontos.
+2. **Mapa**: domínio por módulo (com o peso na prova); cada quadrado é um objetivo, colorido pela memória.
+3. **Fontes**: PDF, texto ou só a IA viram objetivos (micro-aulas), questões e a aula completa do módulo.
+4. **Simulado**: simulados cronometrados, "só as que errei" e desafio por módulo.
 
-Cada parte (aula, micro-aulas, questões) é gerada separadamente, por tópico ou para todos os tópicos de uma vez. Cada tópico tem também **Minhas anotações**.
+A sessão mistura revisões (repetição espaçada FSRS), objetivos novos e questões (com a pergunta de confiança antes e a fonte de cada item).
 
 - Endereço: https://caioramos09.github.io/cfa-study/ (o app antigo continua em `/legado/`).
 - Dados no aparelho (IndexedDB). Backup em Ajustes (engrenagem). A chave da API do Claude fica só no aparelho.

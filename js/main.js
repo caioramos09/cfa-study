@@ -4,7 +4,7 @@ import { generateLesson, generateMicros, generateQuestions, suggestTopics, testK
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
-import { GOAL, daily, moduleState, achievements, tier, tierUp, TIERS, colorOf, ring, starsHtml } from './game.js';
+import { GOAL, daily, achievements, tier, tierUp, tileOf, colorOf, ring } from './game.js';
 import { serverOn, syncNow, syncInfo, resetSync, onRemoteData, api, ServerDrop } from './server.js';
 
 const DAY = 86400000;
@@ -88,9 +88,9 @@ function header() {
 function setTab(name) { document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name)); }
 
 // ---------- Fila de geração: cada tópico tem 3 tarefas independentes (aula, micro-aulas, questões) ----------
-const KINDS = ['lesson', 'micros', 'questions'];
-const KIND_LABEL = { lesson: 'Aula completa', micros: 'Micro-aulas', questions: 'Questões' };
-const KIND_DOING = { lesson: 'Escrevendo a aula', micros: 'Criando micro-aulas', questions: 'Criando questões' };
+const KINDS = ['micros', 'questions', 'lesson'];
+const KIND_LABEL = { lesson: 'Aula completa', micros: 'Objetivos (micro-aulas)', questions: 'Questões' };
+const KIND_DOING = { lesson: 'Escrevendo a aula', micros: 'Criando objetivos', questions: 'Criando questões' };
 const jobOf = (t, k) => t.jobs?.[k]; // 'queued' | 'running' | { error, tries } | undefined
 const gen = {
   running: false, id: null, kind: null, pct: 0,
@@ -154,7 +154,7 @@ const gen = {
     } finally {
       this.running = false; this.id = null; this.kind = null;
       lock?.release?.();
-      if (['aulas', 'aula', 'micro', ''].includes(view)) route();
+      if (['fontes', 'aula', 'hoje', 'mapa', ''].includes(view)) route();
     }
   },
 };
@@ -241,13 +241,14 @@ async function viewCourse(edit) {
         <label>Alternativas por questão<select id="c-opts">${[3, 4, 5].map((n) => `<option ${n === +c.options ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>Data da prova <span class="muted">(opcional)</span><input id="c-date" type="date" value="${esc(c.examDate)}"></label>
         <label>Segundos por questão no simulado<input id="c-secs" type="number" min="20" max="600" value="${+c.secs || 90}"></label>
+        <label>Objetivos novos por dia<input id="c-new" type="number" min="0" max="50" value="${c.newPerDay ?? 5}"></label>
       </div>
       <label>Observações para a IA <span class="muted">(opcional)</span><textarea id="c-style" rows="2" placeholder="Ex.: banca FGV; foco em cálculos; nível introdutório">${esc(c.style)}</textarea></label>
       ${edit ? `<label>Adicionar tópicos <span class="muted">(um por linha)</span><textarea id="c-more" rows="3"></textarea></label>` : ''}
       <button class="btn primary" data-act="save">${edit ? 'Salvar' : 'Criar curso'}</button>
       ${edit ? '<button class="btn ghost danger" data-act="delcourse">Excluir curso</button>' : ''}
     </div>`, {
-    importold: async () => { const n = await importOld(); toast(`${n} curso(s) importado(s).`); go('#/aulas'); },
+    importold: async () => { const n = await importOld(); toast(`${n} curso(s) importado(s).`); go('#/fontes'); },
     tpl: (el) => {
       const t = TEMPLATES.find((x) => x.key === el.dataset.k);
       $('c-name').value = t.name; $('c-track').value = t.track; $('c-topics').value = t.topics.join('\n');
@@ -269,7 +270,7 @@ async function viewCourse(edit) {
     save: async () => {
       const name = $('c-name').value.trim();
       if (!name) return toast('Dê um nome ao curso.');
-      const fields = { name, track: $('c-track').value.trim().toUpperCase().slice(0, 20), lang: $('c-lang').value, options: +$('c-opts').value, examDate: $('c-date').value, secs: Math.max(20, +$('c-secs').value || 90), style: $('c-style').value.trim() };
+      const fields = { name, track: $('c-track').value.trim().toUpperCase().slice(0, 20), lang: $('c-lang').value, options: +$('c-opts').value, examDate: $('c-date').value, secs: Math.max(20, +$('c-secs').value || 90), newPerDay: Math.max(0, Math.min(50, +$('c-new').value || 0)), style: $('c-style').value.trim() };
       const lines = (edit ? $('c-more') : $('c-topics')).value.split('\n').map((x) => x.replace(/^\s*[-•\d.)]+\s*/, '').trim()).filter(Boolean);
       if (!edit && !lines.length) return toast('Liste pelo menos um tópico (ou peça sugestões à IA).');
       const cur = edit ? { ...course, ...fields } : { id: uid(), createdAt: Date.now(), ...fields };
@@ -277,64 +278,107 @@ async function viewCourse(edit) {
       const start = edit ? topics.length : 0;
       await db.putMany('topics', lines.map((title, i) => ({ id: uid(), courseId: cur.id, title, order: start + i })));
       settings.set({ course: cur.id });
-      toast(edit ? 'Curso salvo.' : 'Curso criado. Gere as micro-aulas, as aulas ou as questões de cada tópico.');
-      go('#/aulas');
+      toast(edit ? 'Curso salvo.' : 'Curso criado. Adicione uma fonte (PDF, texto ou só a IA) em cada módulo.');
+      go('#/fontes');
     },
     delcourse: async () => {
       if (!confirm(`Excluir "${course.name}" com todas as aulas, micro-aulas, questões e simulados?`)) return;
       for (const st of ['topics', 'micros', 'questions', 'attempts']) await db.delMany(st, (await db.by(st, 'courseId', course.id)).map((x) => x.id));
       await db.del('courses', course.id);
       settings.set({ course: '' });
-      go('#/aulas');
+      go('#/fontes');
     },
   });
 }
 
-// ---------- AULAS (tópicos/módulos) ----------
-function chips(t, nM, nQ) {
-  const one = (k, done, txt) => {
-    if (gen.id === t.id && gen.kind === k) return `<span class="chip run">${KIND_LABEL[k]}…</span>`;
-    const j = jobOf(t, k);
-    if (j === 'queued' || j === 'running') return `<span class="chip">${KIND_LABEL[k]}: na fila</span>`;
-    if (j?.error) return `<span class="chip bad">${KIND_LABEL[k]}: erro</span>`;
-    return done ? `<span class="chip ok">${txt}</span>` : `<span class="chip off">${KIND_LABEL[k]}</span>`;
-  };
-  return `<span class="chips">${one('lesson', !!t.lesson, t.readAt ? '✓ Aula lida' : 'Aula')}${one('micros', nM, `${nM} micro-aulas`)}${one('questions', nQ, `${nQ} questões`)}${t.notes?.trim() ? '<span class="chip">✎ notas</span>' : ''}</span>`;
+// ---------- FONTES: o material vira objetivos, cartas e questões (no servidor, se conectado) ----------
+function sourceCard(t, nM, nQ) {
+  const running = gen.id === t.id;
+  const queued = KINDS.some((k) => ['queued', 'running'].includes(jobOf(t, k)));
+  const err = KINDS.map((k) => jobOf(t, k)).find((j) => j?.error);
+  const done = !running && !queued && nM && nQ;
+  const where = serverOn() ? 'gerando no servidor · pode fechar o app' : 'mantenha o app aberto';
+  return `<a class="card src" href="#/aula/${esc(t.id)}">
+    <div class="row between"><b>${esc(t.title)}${t.sourceName && t.sourceText ? ` — ${esc(t.sourceName)}` : ''}</b>${done ? '<span class="ok">✓</span>' : ''}</div>
+    ${running ? `<p class="muted small gen" data-gen="${esc(t.id)}"><span class="gtxt">${genLabel()}</span> · ${where}</p>${bar(gen.pct, 'dark')}`
+    : queued ? `<p class="muted small">Na fila · ${where}</p>`
+    : `<p class="muted small">${nM || nQ ? `${nM} objetivo${nM === 1 ? '' : 's'} · ${nQ} quest${nQ === 1 ? 'ão' : 'ões'}${t.lesson ? ' · aula completa' : ''}` : 'Vazio · toque para gerar'}${t.sourceText ? '' : (nM || nQ ? ' · sem material: conteúdo escrito pela IA' : '')}</p>`}
+    ${err ? `<p class="st bad small">${esc(err.error)}</p>` : ''}
+  </a>`;
 }
-async function viewAulas() {
-  setTab('aulas');
+async function viewFontes() {
+  setTab('fontes');
   const [ms, qs] = await Promise.all([db.by('micros', 'courseId', course.id), db.by('questions', 'courseId', course.id)]);
   const count = (arr, id) => arr.filter((x) => x.topicId === id).length;
-  const missing = (k) => topics.filter((t) => !jobOf(t, k) && !(k === 'lesson' ? t.lesson : count(k === 'micros' ? ms : qs, t.id)));
-  const ml = missing('lesson'), mm = missing('micros'), mq = missing('questions');
+  const missing = topics.filter((t) => !KINDS.some((k) => jobOf(t, k)) && !count(ms, t.id) && !count(qs, t.id));
   render(`
-    <p class="kicker">${esc(trackOf(course) || 'Curso')}</p>
-    <h1>${esc(course.name)}</h1>
-    <p class="muted">${topics.length} tópico(s) · ${topics.filter((t) => t.lesson).length} aula(s) · ${ms.length} micro-aulas · ${qs.length} questões</p>
-    ${!canGen() ? '<div class="card warn">Para gerar o conteúdo, coloque sua chave da API (ou conecte o servidor) nos <a href="#/ajustes">ajustes</a>.</div>' : ''}
-    ${ml.length || mm.length || mq.length ? `<div class="card">
-      <b>Gerar para todos os tópicos que faltam</b>
-      <div class="row">${mm.length ? `<button class="btn primary" data-act="bulk" data-k="micros">Micro-aulas (${mm.length})</button>` : ''}${mq.length ? `<button class="btn" data-act="bulk" data-k="questions">Questões (${mq.length})</button>` : ''}${ml.length ? `<button class="btn" data-act="bulk" data-k="lesson">Aulas completas (${ml.length})</button>` : ''}</div>
-      <p class="muted small">Já estudou e só quer revisar? Gere só as micro-aulas (e as questões, para os simulados).</p>
-    </div>` : ''}
-    <ol class="topics">${topics.map((t, i) => `<li><a class="trow" href="#/aula/${esc(t.id)}"><span class="num">${i + 1}</span><span class="tt"><b>${esc(t.title)}</b>${gen.id === t.id ? `<span class="gen" data-gen="${esc(t.id)}"><span class="gtxt">${genLabel()}</span>${bar(gen.pct)}</span>` : chips(t, count(ms, t.id), count(qs, t.id))}</span><span class="chev">›</span></a></li>`).join('')}</ol>
-    <div class="row add"><input id="t-new" placeholder="Novo tópico"><button class="btn" data-act="addtopic">Adicionar</button></div>
+    <h1>Fontes</h1>
+    ${!canGen() ? '<div class="card warn">Para gerar, conecte o servidor ou coloque sua chave da API nos <a href="#/ajustes">ajustes</a>.</div>' : ''}
+    <div class="card"><b>Adicionar</b>
+      <div class="addrow"><a class="addb" href="#/fonte/pdf"><span>📄</span>PDF</a><a class="addb" href="#/fonte/texto"><span>📋</span>Texto</a><a class="addb" href="#/fonte/ia"><span>✦</span>IA</a></div>
+    </div>
+    ${missing.length > 1 ? `<button class="btn wide ghost" data-act="bulk">Gerar com IA os ${missing.length} módulos vazios</button>` : ''}
+    ${topics.map((t) => sourceCard(t, count(ms, t.id), count(qs, t.id))).join('')}
     <p class="center"><a class="link" href="#/notas">Minhas anotações</a> · <a class="link" href="#/curso">Editar curso</a></p>`, {
-    bulk: (el) => { const k = el.dataset.k; gen.add((k === 'lesson' ? ml : k === 'micros' ? mm : mq).map((t) => t.id), [k]); },
-    addtopic: async () => {
-      const title = $('t-new').value.trim();
-      if (!title) return;
-      await db.put('topics', { id: uid(), courseId: course.id, title, order: topics.length });
-      route();
+    bulk: () => gen.add(missing.map((t) => t.id), ['micros', 'questions', 'lesson']),
+  });
+}
+
+async function viewFonteNova(kind) {
+  setTab('fontes');
+  if (!['pdf', 'texto', 'ia'].includes(kind)) return go('#/fontes');
+  let fileText = '', fileName = '';
+  const title = { pdf: 'Adicionar PDF', texto: 'Adicionar texto', ia: 'Gerar com IA' }[kind];
+  render(`<button class="back" data-act="back">‹ Fontes</button>
+    <h1>${title}</h1>
+    <div class="card form">
+      <label>Módulo<select id="f-mod" data-change="fmod">${topics.map((t) => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('')}<option value="__new" ${topics.length ? '' : 'selected'}>＋ Novo módulo…</option></select></label>
+      <label id="f-newl" ${topics.length ? 'hidden' : ''}>Nome do novo módulo<input id="f-new" placeholder="Ex.: Fixed Income — Readings 30-33"></label>
+      ${kind === 'pdf' ? '<label class="btn wide file">Escolher arquivo (PDF, PPTX ou TXT)<input type="file" id="f-file" accept=".pdf,.pptx,.txt,.md" data-change="ffile" hidden></label><p class="muted small" id="f-st"></p>' : ''}
+      ${kind === 'texto' ? '<label>Nome da fonte<input id="f-name" placeholder="Ex.: Apostila, capítulo 3"></label><label>Texto<textarea id="f-text" rows="8" placeholder="Cole aqui o texto"></textarea></label>' : ''}
+      ${kind === 'ia' ? '<p class="muted small">Sem material: a IA escreve os objetivos, as questões e a aula pelo conhecimento consagrado do assunto.</p>' : ''}
+      <p class="muted small">Vai gerar objetivos (micro-aulas), questões e a aula completa do módulo${serverOn() ? ', no servidor: pode fechar o app.' : '. Mantenha o app aberto até terminar.'}</p>
+      <button class="btn primary wide" data-act="fgo">Gerar</button>
+    </div>`, {
+    back: () => go('#/fontes'),
+    fmod: (el) => { $('f-newl').hidden = el.value !== '__new'; },
+    ffile: async (el) => {
+      const f = el.files[0]; if (!f) return;
+      $('f-st').textContent = 'Lendo…';
+      try {
+        const { pages } = await extract(f, (p) => { $('f-st').textContent = `Lendo… ${Math.round(p * 100)}%`; });
+        fileText = pages.map((p) => p.text).join('\n\n').slice(0, 60000); fileName = f.name.replace(/\.[^.]+$/, '');
+        $('f-st').textContent = `${f.name}: ${fileText.split(/\s+/).length} palavras.`;
+      } catch (e) { $('f-st').textContent = 'Não consegui ler: ' + e.message; }
+    },
+    fgo: async () => {
+      let text = '', name = '';
+      if (kind === 'pdf') { if (!fileText) return toast('Escolha o arquivo primeiro.'); text = fileText; name = fileName; }
+      if (kind === 'texto') { text = $('f-text').value.trim(); name = $('f-name').value.trim() || 'texto colado'; if (text.split(/\s+/).length < 30) return toast('Cole um texto maior (pelo menos algumas frases).'); }
+      let id = $('f-mod').value;
+      if (id === '__new') {
+        const nm = $('f-new').value.trim() || name;
+        if (!nm) return toast('Dê um nome ao módulo.');
+        id = uid();
+        await db.put('topics', { id, courseId: course.id, title: nm, order: topics.length });
+      } else {
+        const has = (await db.by('micros', 'topicId', id)).length + (await db.by('questions', 'topicId', id)).length;
+        if (has && !confirm('Este módulo já tem objetivos e questões. Gerar de novo substitui os atuais (e o histórico de revisão deles). Continuar?')) return;
+      }
+      const t = await db.get('topics', id);
+      Object.assign(t, kind === 'ia' ? { sourceText: '', sourceName: '' } : { sourceText: text, sourceName: name });
+      await db.put('topics', t);
+      await gen.add([id], ['micros', 'questions', 'lesson']);
+      go('#/fontes');
     },
   });
 }
 
 // Página do tópico: o que já existe, gerar cada parte separadamente, material e anotações.
 async function viewAula(id) {
-  setTab('aulas');
+  setTab('mapa');
   const t = await db.get('topics', id);
-  if (!t) return go('#/aulas');
+  if (!t) return go('#/mapa');
   const [ms, qs] = await Promise.all([db.by('micros', 'topicId', id), db.by('questions', 'topicId', id)]);
   const i = topics.findIndex((x) => x.id === id);
   const now = Date.now();
@@ -350,14 +394,19 @@ async function viewAula(id) {
     </div>`;
   };
   render(`
-    <button class="back" data-act="back">‹ ${esc(course.name)}</button>
-    <p class="kicker">Tópico ${i + 1} de ${topics.length}</p>
+    <button class="back" data-act="back">‹ Voltar</button>
+    <p class="kicker">Módulo ${i + 1} de ${topics.length}</p>
     <h1>${esc(t.title)}</h1>
     <div class="card parts">
       ${row('lesson', !!t.lesson, t.lesson ? `${minutes(t.lesson)} min de leitura${t.readAt ? ' · ✓ lida' : ''}` : 'texto longo explicando o assunto', `<a class="btn small primary" href="#/ler/${esc(id)}">Ler</a>`)}
       ${row('micros', ms.length, ms.length ? `${ms.length} ideias para lembrar${due ? ` · ${due} para hoje` : ''}` : 'resumos curtos para revisar', `<a class="btn small primary" href="#/micro/${esc(id)}">Revisar</a>`)}
       ${row('questions', qs.length, qs.length ? `${qs.length} questões para os simulados` : 'questões no estilo da prova', `<a class="btn small" href="#/simulados">Simulado</a>`)}
       ${KINDS.some((k) => !jobOf(t, k) && !(k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length)) ? '<button class="btn wide" data-act="genmissing">Gerar o que falta</button>' : ''}
+    </div>
+    <div class="row">${ms.length ? `<a class="btn" href="#/micro/${esc(id)}">Revisar os ${ms.length} objetivos</a>` : ''}${qs.length >= 3 ? '<button class="btn" data-act="challenge">Desafio do módulo</button>' : ''}</div>
+    <div class="card form">
+      <label>Peso na prova (%)<input id="t-w" type="number" inputmode="decimal" min="0" max="100" step="0.5" value="${weightOf(t)}" data-input="weight"></label>
+      <p class="muted small">Usado na prontidão e em "onde você mais perde pontos".${trackOf(course) === 'CFA' && !(+t.weight > 0) ? ' Valor inicial: ponto médio da faixa oficial do CFA.' : ''}</p>
     </div>
     <div class="card form">
       <b>Minhas anotações</b>
@@ -371,7 +420,12 @@ async function viewAula(id) {
       <p class="muted small" id="src-st"></p>
     </details>
     <button class="btn ghost danger small" data-act="deltopic">Excluir tópico</button>`, {
-    back: () => go('#/aulas'),
+    back: () => history.length > 1 ? history.back() : go('#/mapa'),
+    weight: (el) => {
+      clearTimeout(notesT);
+      notesT = setTimeout(async () => { const cur = await db.get('topics', id); if (!cur) return; const w = +String(el.value).replace(',', '.'); cur.weight = w > 0 ? w : undefined; await db.put('topics', cur); }, 500);
+    },
+    challenge: () => startChallenge(id),
     gen: async (el) => {
       const k = el.dataset.k;
       const has = k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length;
@@ -401,7 +455,7 @@ async function viewAula(id) {
       await db.delMany('micros', ms.map((m) => m.id));
       await db.delMany('questions', qs.map((q) => q.id));
       await db.del('topics', id);
-      go('#/aulas');
+      go('#/fontes');
     },
   });
   async function saveSrc() {
@@ -414,7 +468,7 @@ let notesT = 0;
 
 // Leitura da aula completa.
 async function viewLer(id) {
-  setTab('aulas');
+  setTab('mapa');
   const t = await db.get('topics', id);
   if (!t?.lesson) return go('#/aula/' + id);
   const ms = await db.by('micros', 'topicId', id);
@@ -440,66 +494,42 @@ async function viewLer(id) {
 
 // Todas as anotações do curso.
 async function viewNotas() {
-  setTab('aulas');
+  setTab('fontes');
   const withNotes = topics.filter((t) => t.notes?.trim());
   render(`<button class="back" data-act="back">‹ ${esc(course.name)}</button>
     <h1>Minhas anotações</h1>
     ${withNotes.length ? withNotes.map((t) => `<a class="card note" href="#/aula/${esc(t.id)}"><b>${esc(t.title)}</b><p>${esc(t.notes).replace(/\n/g, '<br>')}</p></a>`).join('') : '<p class="muted">Nenhuma anotação ainda. Abra um tópico e escreva em "Minhas anotações".</p>'}`, {
-    back: () => go('#/aulas'),
+    back: () => go('#/fontes'),
   });
 }
 
-// ---------- MICRO-AULAS (lembrar: pergunta → resposta → nota) ----------
+// ---------- OBJETIVOS DE UM MÓDULO ----------
 async function viewMicro(topicId) {
-  setTab('micro');
-  const all = course ? await db.by('micros', 'courseId', course.id) : [];
+  if (!topicId) return go('#/hoje');
+  setTab('mapa');
+  const ms = (await db.by('micros', 'topicId', topicId)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const t = topics.find((x) => x.id === topicId);
   const now = Date.now();
-  const tName = Object.fromEntries(topics.map((t) => [t.id, t.title]));
-  if (!topicId) {
-    const day = daily(await db.all('log'), now);
-    const due = all.filter((m) => m.due <= now);
-    const reviewed = all.filter((m) => m.state !== 'new');
-    const ret = reviewed.length ? reviewed.reduce((a, m) => a + retrievability(m, now), 0) / reviewed.length : null;
-    const byT = topics.map((t) => ({ t, n: all.filter((m) => m.topicId === t.id).length, d: due.filter((m) => m.topicId === t.id).length })).filter((x) => x.n);
-    render(`
-      <h1>Micro-aulas</h1>
-      <div class="card goal">
-        ${ring(day.today / GOAL, 64, 8, day.done ? '✓' : String(day.today))}
-        <div><b>${day.done ? 'Meta do dia cumprida' : `Meta do dia: ${day.today} de ${GOAL} revisões`}</b>
-          <p class="muted small">${day.streak ? `🔥 ${day.streak} dia${day.streak > 1 ? 's' : ''} seguido${day.streak > 1 ? 's' : ''}${day.studiedToday ? '' : ' · estude hoje para manter'}` : 'Comece hoje a sua sequência de dias.'}</p></div>
-      </div>
-      <div class="card hero">
-        <p class="big">${due.length}</p>
-        <p>${due.length ? `micro-aula(s) para lembrar hoje · ~${Math.max(1, Math.round(due.length * 0.5))} min` : all.length ? 'Tudo em dia. Volte amanhã!' : 'As micro-aulas aparecem quando você gera a primeira aula.'}</p>
-        ${due.length ? '<button class="btn primary wide" data-act="start">Começar</button>' : all.length ? '' : '<a class="btn primary wide" href="#/aulas">Ir para as aulas</a>'}
-        ${ret != null ? `<p class="muted small">Memória estimada agora: ${pct(ret)}</p>` : ''}
-      </div>
-      ${byT.length ? `<h2>Por tópico</h2><ul class="list">${byT.map((x) => `<li><a class="trow" href="#/micro/${esc(x.t.id)}"><span class="tt"><b>${esc(x.t.title)}</b><span class="st">${x.n} micro-aulas${x.d ? ` · ${x.d} para hoje` : ''}</span></span><span class="chev">›</span></a></li>`).join('')}</ul>` : ''}`, {
-      start: () => review(shuffle(due)),
-    });
-    return;
-  }
-  const ms = all.filter((m) => m.topicId === topicId);
   render(`
-    <button class="back" data-act="back">‹ Micro-aulas</button>
-    <h1>${esc(tName[topicId] || '')}</h1>
-    <button class="btn primary wide" data-act="start">Testar minha memória (${ms.length})</button>
-    <a class="btn wide ghost" href="#/album/${esc(topicId)}">Ver o álbum de cartas</a>
-    <div class="micros">${ms.map((m) => `<div class="card micro"><b>${esc(m.title)}</b><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div>`).join('')}</div>`, {
-    back: () => go('#/micro'),
+    <button class="back" data-act="back">‹ Voltar</button>
+    <p class="kicker">Objetivos</p>
+    <h1>${esc(t?.title || '')}</h1>
+    ${ms.length ? `<button class="btn primary wide" data-act="start">Testar minha memória (${ms.length})</button>` : '<p class="muted">Sem objetivos ainda.</p>'}
+    <div class="micros">${ms.map((m) => `<div class="card micro"><div class="row between"><b>${esc(m.title)}</b><span class="tile t-${tileOf(m, now)}"></span></div><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul>${m.source ? `<span class="srcchip">fonte: ${esc(m.source)}</span>` : ''}</div>`).join('')}</div>`, {
+    back: () => history.length > 1 ? history.back() : go('#/mapa'),
     start: () => review(shuffle(ms)),
   });
-
 }
 
 // Sessão de revisão: mostra a pergunta; o aluno tenta lembrar; revela a micro-aula e dá a nota.
 async function gameSnapshot() {
-  const [log, ms, at] = await Promise.all([db.all('log'), db.all('micros'), course ? db.by('attempts', 'courseId', course.id) : []]);
-  const modules = topics.map((t) => moduleState(t, ms, at));
+  const [log, ms] = await Promise.all([db.all('log'), db.all('micros')]);
+  const now = Date.now();
+  const modules = topics.map((t) => { const mm = ms.filter((m) => m.topicId === t.id); return { full: mm.length > 0 && mm.every((m) => tileOf(m, now) === 'd') }; });
   return { log, achievements: achievements({ log, micros: ms, modules }) };
 }
 function review(deck) {
-  setTab('micro');
+  setTab('mapa');
   let shown = false, done = 0, t0 = Date.now(), combo = 0, maxCombo = 0, remembered = 0;
   const ups = [];
   const before = gameSnapshot();
@@ -514,11 +544,11 @@ function review(deck) {
         ${ring(day.today / GOAL, 96, 10, day.done ? '✓' : String(day.today))}
         <p><b>${done} revisão(ões)</b> · lembrou de ${remembered}${maxCombo >= 3 ? ` · melhor combo ${maxCombo}` : ''}</p>
         <p class="muted small">${day.done ? 'Meta do dia cumprida.' : `Faltam ${GOAL - day.today} para a meta do dia.`}${day.streak ? ` 🔥 ${day.streak} dia(s) seguido(s).` : ''}</p>
-        ${ups.length ? `<p class="small">${ups.length} carta(s) subiram de nível: ${['ouro', 'prata', 'bronze'].filter((k) => ups.includes(k)).map((k) => `${ups.filter((u) => u === k).length} × <span class="tier t-${k}">${TIERS[k]}</span>`).join(' ')}</p>` : ''}
+        ${ups.length ? `<p class="small">${ups.length} carta(s) subiram de nível: ${['ouro', 'prata', 'bronze'].filter((k) => ups.includes(k)).map((k) => `${ups.filter((u) => u === k).length} × ${k}`).join(' · ')}</p>` : ''}
       </div>
       ${fresh.map((x) => `<div class="card badge new"><span class="medal">🏅</span><div><b>Conquista: ${esc(x.name)}</b><p class="muted small">${esc(x.how)}</p></div></div>`).join('')}
-      <a class="btn primary wide" href="#/micro">Voltar</a>
-      <a class="btn wide ghost" href="#/progresso">Ver a trilha</a>`);
+      <button class="btn primary wide" data-act="tomapa">Ver o mapa</button>
+      <button class="btn wide ghost" data-act="tohoje">Voltar ao início</button>`, { tomapa: () => go('#/mapa'), tohoje: () => go('#/hoje') });
   };
   const draw = () => {
     const m = deck[0];
@@ -526,7 +556,7 @@ function review(deck) {
     render(`
       <div class="row between"><button class="back" data-act="quit">‹ Sair</button>${combo >= 3 ? `<span class="combo">combo ${combo}</span>` : ''}<span class="muted small">${deck.length} restante(s)</span></div>
       <div class="card flash playcard" style="--mc:${colorOf(tIdx[m.topicId] ?? 0)}">
-        <div class="row between"><p class="kicker">${esc(tName[m.topicId] || '')}</p><span class="tier t-${tier(m)}">${TIERS[tier(m)]}</span></div>
+        <p class="kicker">${esc(tName[m.topicId] || '')}</p>
         <p class="q">${inline(m.question)}</p>
         ${shown ? `<div class="ans"><p><b>${inline(m.answer)}</b></p><div class="mini"><span class="tag">Micro-aula · ${esc(m.title)}</span><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div></div>`
         : '<p class="muted">Tente lembrar a resposta antes de ver.</p>'}
@@ -536,7 +566,7 @@ function review(deck) {
         <button class="g g2" data-act="grade" data-g="2">Com esforço</button>
         <button class="g g3" data-act="grade" data-g="3">Lembrei</button>
       </div>` : '<button class="btn primary wide" data-act="show">Mostrar resposta</button>'}`, {
-      quit: () => go('#/micro'),
+      quit: () => go('#/mapa'),
       show: () => { shown = true; draw(); },
       grade: async (el) => {
         const now = Date.now();
@@ -555,6 +585,264 @@ function review(deck) {
     });
   };
   draw();
+}
+
+// ---------- Pesos da prova e estimativas ----------
+// CFA: ponto médio das faixas oficiais de peso por nível. Outros cursos: pesos iguais (editáveis no módulo).
+const CFA_W = {
+  1: [['ethic', 17.5], ['quant', 7.5], ['econ', 7.5], ['financial statement', 12.5], ['corporate', 7.5], ['equity', 12.5], ['fixed income', 12.5], ['derivative', 6.5], ['alternative', 8.5], ['portfolio', 10]],
+  2: [['ethic', 12.5], ['quant', 7.5], ['econ', 7.5], ['financial statement', 12.5], ['corporate', 7.5], ['equity', 12.5], ['fixed income', 12.5], ['derivative', 7.5], ['alternative', 7.5], ['portfolio', 12.5]],
+  3: [['ethic', 12.5], ['asset allocation', 17.5], ['portfolio construction', 17.5], ['performance', 7.5], ['derivative', 12.5], ['pathway', 32.5]],
+};
+function weightOf(t) {
+  if (+t.weight > 0) return +t.weight;
+  if (trackOf(course) === 'CFA') {
+    const lvl = /\bIII\b|\b3\b/.test(course.name) ? 3 : /\bII\b|\b2\b/.test(course.name) ? 2 : 1;
+    const hit = CFA_W[lvl].find(([k]) => t.title.toLowerCase().includes(k));
+    if (hit) return hit[1];
+  }
+  return Math.round(1000 / Math.max(1, topics.length)) / 10;
+}
+const fmtW = (w) => String(Math.round(w * 10) / 10).replace('.', ',');
+
+// Tudo o que a tela Hoje e o Mapa precisam: acerto por módulo (simulados + sessões), memória e prontidão.
+async function courseStats(now = Date.now()) {
+  const [ms, qs, at, log] = await Promise.all([db.by('micros', 'courseId', course.id), db.by('questions', 'courseId', course.id), db.by('attempts', 'courseId', course.id), db.all('log')]);
+  const qlog = log.filter((l) => l.type === 'q' && l.courseId === course.id);
+  const pass = course.pass || 0.7;
+  const mods = topics.map((t, i) => {
+    const mm = ms.filter((m) => m.topicId === t.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const seen = mm.filter((m) => m.state !== 'new');
+    const mem = seen.length ? seen.reduce((a, m) => a + retrievability(m, now), 0) / seen.length : null;
+    let r = 0, n = 0;
+    for (const a of at) { const b = a.byTopic?.[t.id]; if (b) { r += b.r; n += b.n; } }
+    for (const l of qlog) if (l.topicId === t.id) { n++; if (l.ok) r++; }
+    // Acerto estimado: as respostas puxam a estimativa; sem respostas, vale uma estimativa pela memória.
+    const prior = mem != null ? 0.35 + 0.45 * mem : 0.4;
+    const acc = (r + 4 * prior) / (n + 4);
+    return { t, i, w: weightOf(t), mm, seen, mem, r, n, acc, raw: n ? r / n : null, nq: qs.filter((q) => q.topicId === t.id).length };
+  });
+  const W = mods.reduce((a, x) => a + x.w, 0) || 1;
+  const score = mods.reduce((a, x) => a + x.w * x.acc, 0) / W;
+  const N = mods.reduce((a, x) => a + x.n, 0);
+  const sd = Math.sqrt(score * (1 - score) / Math.max(N, 1)) + 0.03;
+  const chance = N >= 10 ? 1 / (1 + Math.exp(-1.702 * (score - pass) / sd)) : null;
+  return { ms, qs, at, log, qlog, mods, score, chance, N, pass };
+}
+
+// Sessão do dia: revisões vencidas + objetivos novos + questões misturadas dos módulos que mais tiram pontos.
+function buildPlan(st, now = Date.now()) {
+  const prio = Object.fromEntries(st.mods.map((x) => [x.t.id, x.w * (1 - x.acc)]));
+  const due = st.ms.filter((m) => m.state !== 'new' && m.due <= now).sort((a, b) => a.due - b.due).slice(0, 40);
+  const newToday = st.log.filter((l) => l.type === 'new' && l.courseId === course.id && dayKey(l.ts) === dayKey(now)).length;
+  const fresh = st.ms.filter((m) => m.state === 'new').sort((a, b) => (prio[b.topicId] - prio[a.topicId]) || ((a.order ?? 0) - (b.order ?? 0))).slice(0, Math.max(0, (course.newPerDay ?? 5) - newToday));
+  const recentOk = new Set(st.qlog.filter((l) => l.ok && now - l.ts < 7 * DAY).map((l) => l.qid));
+  const everWrong = new Set(st.qlog.filter((l) => !l.ok).map((l) => l.qid));
+  for (const a of st.at) for (const it of a.items || []) { if (it.pick === it.q.correct) { if (now - a.ts < 7 * DAY) recentOk.add(it.q.id); } else everWrong.add(it.q.id); }
+  const qN = course.qPerSession ?? 6;
+  const perMod = {};
+  const qs = st.qs.filter((q) => !recentOk.has(q.id)).map((q) => ({ q, s: (prio[q.topicId] || 0.01) * (0.5 + Math.random()) * (everWrong.has(q.id) ? 1.5 : 1) })).sort((a, b) => b.s - a.s)
+    .filter(({ q }) => { perMod[q.topicId] = (perMod[q.topicId] || 0) + 1; return perMod[q.topicId] <= Math.ceil(qN / 2); }).slice(0, qN).map(({ q }) => q);
+  // Mistura: um objetivo novo a cada 3 revisões; questões espalhadas pela sessão.
+  const base = [];
+  const R = due.map((m) => ({ k: 'r', id: m.id })), Nw = fresh.map((m) => ({ k: 'n', id: m.id }));
+  while (R.length || Nw.length) { base.push(...R.splice(0, 3)); if (Nw.length) base.push(Nw.shift()); }
+  const items = [...base];
+  const step = Math.max(1, Math.floor((base.length + 1) / (qs.length + 1)));
+  qs.forEach((q, k) => items.splice(Math.min(items.length, (k + 1) * step + k), 0, { k: 'q', id: q.id }));
+  return { items, reviews: due.length, news: fresh.length, qs: qs.length, min: Math.max(1, Math.round(due.length * 0.4 + fresh.length * 1.5 + qs.length * 1.5)) };
+}
+
+// Sessão pausada fica guardada neste aparelho.
+const SESS = 'estudos2-sessao';
+let sess = null;
+function savedSession() {
+  if (!sess) { try { sess = JSON.parse(localStorage.getItem(SESS) || 'null'); } catch { sess = null; } }
+  return sess && sess.courseId === course?.id && sess.i < sess.items.length ? sess : null;
+}
+function saveSession() { try { if (sess) localStorage.setItem(SESS, JSON.stringify(sess)); else localStorage.removeItem(SESS); } catch { /* sem armazenamento */ } }
+async function startSession(items) {
+  const snap = await gameSnapshot();
+  sess = { courseId: course.id, items, i: 0, had: snap.achievements.filter((a) => a.ok).map((a) => a.id), st: { rev: 0, rem: 0, qn: 0, qok: 0, over: 0, news: 0, combo: 0, maxCombo: 0, ups: [] } };
+  saveSession();
+  go('#/sessao');
+}
+
+// ---------- HOJE ----------
+async function viewHoje() {
+  setTab('hoje');
+  const now = Date.now();
+  const st = await courseStats(now);
+  const day = daily(st.log, now);
+  const plan = buildPlan(st, now);
+  const saved = savedSession();
+  const d = new Date(now);
+  const wd = d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+  const mo = d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+  const dte = course.examDate ? Math.ceil((new Date(course.examDate + 'T12:00:00') - now) / DAY) : null;
+  const h = d.getHours();
+  const loss = st.mods.filter((x) => x.n > 0).sort((a, b) => b.w * (1 - b.acc) - a.w * (1 - a.acc)).slice(0, 3);
+  const ach = (await gameSnapshot()).achievements;
+  const hasContent = st.ms.length || st.qs.length;
+  const doneToday = st.log.some((l) => l.type === 'session' && l.courseId === course.id && dayKey(l.ts) === dayKey(now));
+  const onlyExtra = doneToday && !plan.reviews && !plan.news;
+  render(`
+    <p class="dateline">${wd[0].toUpperCase() + wd.slice(1)}, ${d.getDate()} ${mo} · ${esc(course.name)}${dte != null ? ` · ${dte > 0 ? `prova em ${dte} dia${dte > 1 ? 's' : ''}` : dte === 0 ? 'prova hoje' : 'prova já passou'}` : ''}</p>
+    <h1>${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}</h1>
+    <div class="card readiness">
+      ${ring(st.chance ?? 0, 64, 8, st.chance != null ? Math.round(st.chance * 100) + '%' : '–')}
+      <div><b>Prontidão</b><p class="muted">${st.chance != null ? `chance estimada de aprovação hoje, calibrada pelos simulados (${st.N} respostas)` : `responda ${10 - st.N} questão(ões), na sessão ou num simulado, para calibrar a chance de aprovação`}</p></div>
+    </div>
+    <div class="card sess">
+      <div class="row between"><b>Sessão de hoje</b>${plan.items.length && !saved && !onlyExtra ? `<span class="muted">~${plan.min} min</span>` : ''}</div>
+      ${saved ? `<p class="muted">Sessão pausada: faltam ${saved.items.length - saved.i} itens.</p><button class="btn hl wide" data-act="resume">Continuar</button>${plan.items.length ? '<button class="btn ghost wide small" data-act="fresh">Montar outra sessão</button>' : ''}`
+      : onlyExtra ? `<p class="muted">Sessão de hoje feita ✓ Volte amanhã para as próximas revisões.</p>${plan.qs ? `<button class="btn ghost wide" data-act="start">Mais uma rodada (${plan.qs} questões)</button>` : ''}`
+      : plan.items.length ? `<p class="muted">${plan.reviews} revis${plan.reviews === 1 ? 'ão' : 'ões'} · ${plan.news} objetivo${plan.news === 1 ? '' : 's'} novo${plan.news === 1 ? '' : 's'} · ${plan.qs} quest${plan.qs === 1 ? 'ão' : 'ões'} mista${plan.qs === 1 ? '' : 's'}</p><button class="btn hl wide" data-act="start">Começar</button>`
+      : hasContent ? '<p class="muted">Tudo em dia ✓ Volte amanhã, ou faça um simulado.</p><a class="btn wide ghost" href="#/simulados">Fazer um simulado</a>'
+      : '<p class="muted">Ainda não há objetivos nem questões. Adicione uma fonte (PDF, texto ou só a IA) para começar.</p><a class="btn hl wide" href="#/fontes">Adicionar fonte</a>'}
+    </div>
+    ${loss.length ? `<div class="card loss"><b>Onde você mais perde pontos</b>${loss.map((x) => `<a class="lrow" href="#/aula/${esc(x.t.id)}"><div class="row between"><span>${esc(x.t.title)}</span><span>${pct(x.raw)}</span></div>${bar(x.raw, x.raw < 0.6 ? 'coral' : 'dark')}</a>`).join('')}</div>` : ''}
+    <p class="muted small center foot">Meta do dia ${day.today}/${GOAL} · 🔥 ${day.streak} dia${day.streak === 1 ? '' : 's'} · 🏅 <a class="link" href="#/progresso">${ach.filter((a) => a.ok).length}/${ach.length} conquistas</a></p>`, {
+    start: () => startSession(plan.items),
+    resume: () => go('#/sessao'),
+    fresh: () => { sess = null; saveSession(); startSession(plan.items); },
+  });
+}
+
+// ---------- SESSÃO: revisões, objetivos novos e questões numa fila só ----------
+const KLABEL = { r: 'Revisão', n: 'Objetivo novo', q: 'Questão' };
+async function viewSessao() {
+  const s = savedSession();
+  if (!s) return go('#/hoje');
+  setTab('');
+  const tName = Object.fromEntries(topics.map((t) => [t.id, t.title]));
+  const tSrc = Object.fromEntries(topics.map((t) => [t.id, t.sourceName]));
+  const tIdx = Object.fromEntries(topics.map((t, i) => [t.id, i]));
+  const srcChip = (x) => `<span class="srcchip">fonte: ${esc(x.source || tSrc[x.topicId] || 'conhecimento geral (IA)')}</span>`;
+  let ui = {};
+  const next = () => { s.i++; ui = {}; saveSession(); draw(); };
+  async function draw() {
+    if (s.i >= s.items.length) return finish();
+    const it = s.items[s.i];
+    const x = await db.get(it.k === 'q' ? 'questions' : 'micros', it.id);
+    if (!x) return next(); // apagado em outro aparelho
+    const head = `<div class="row between sesshead"><span class="muted">${KLABEL[it.k]} ${s.i + 1} de ${s.items.length}</span><span class="muted">${esc(tName[x.topicId] || '')}</span></div>${bar((s.i + 1) / s.items.length, 'thin dark')}`;
+    const foot = `<div class="sessbar"><b>Sessão</b><span>${s.items.length} itens</span><button class="link" data-act="pause">pausar</button></div>`;
+    const H0 = { pause: () => { saveSession(); go('#/hoje'); } };
+    if (it.k === 'q') {
+      if (!it.perm) { it.perm = shuffle(x.options.map((_, j) => j)); saveSession(); }
+      const ok = ui.done && ui.pick === x.correct;
+      render(`${head}
+        <p class="stem big2">${inline(x.stem)}</p>
+        ${ui.done ? '' : `<p class="muted">Antes de responder: quão seguro você está?</p>
+        <div class="conf">${['Chute', 'Acho que sei', 'Certeza'].map((c, k) => `<button class="${ui.conf === k ? 'on' : ''}" data-act="conf" data-c="${k}">${c}</button>`).join('')}</div>`}
+        ${it.perm.map((j, k) => `<button class="opt ${ui.done ? (j === x.correct ? 'right' : j === ui.pick ? 'wrong' : '') : ui.pick === j ? 'sel' : ''}" data-act="pick" data-j="${j}" ${ui.done ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${inline(x.options[j])}</span></button>`).join('')}
+        ${srcChip(x)}
+        ${ui.done ? `<div class="card fb ${ok ? 'okb' : 'badb'}"><b>${ok ? 'Certo' : 'Errado'}${!ok && ui.conf === 2 ? ' · você tinha certeza' : ''}</b>${!ok && ui.conf === 2 ? '<p class="small">Erro com certeza é o mais perigoso na prova: vale anotar este ponto.</p>' : ''}<div class="expl">${inline(x.explanation)}</div></div>
+          <button class="btn primary wide" data-act="next">Continuar</button>`
+        : `<button class="btn primary wide" data-act="confirm" ${ui.pick == null ? 'disabled' : ''}>Confirmar</button>`}
+        ${foot}`, {
+        ...H0,
+        conf: (el) => { ui.conf = +el.dataset.c; draw(); },
+        pick: (el) => { ui.pick = +el.dataset.j; draw(); },
+        confirm: async () => {
+          if (ui.pick == null) return;
+          ui.done = true;
+          const right = ui.pick === x.correct;
+          s.st.qn++; if (right) s.st.qok++; if (!right && ui.conf === 2) s.st.over++;
+          await db.put('log', { type: 'q', ts: Date.now(), courseId: x.courseId, topicId: x.topicId, qid: x.id, ok: right, conf: ui.conf ?? null });
+          saveSession(); draw();
+        },
+        next,
+      }, ui.conf != null || ui.pick != null);
+      return;
+    }
+    if (it.k === 'n') {
+      render(`${head}
+        <div class="card flash playcard newobj" style="--mc:${colorOf(tIdx[x.topicId] ?? 0)}">
+          <p class="kicker">Objetivo novo</p>
+          <h2>${esc(x.title)}</h2>
+          <ul>${(x.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul>
+          ${srcChip(x)}
+        </div>
+        <p class="muted small">Leia com calma. Ele volta no fim da sessão como pergunta.</p>
+        <button class="btn primary wide" data-act="got">Entendi</button>${foot}`, {
+        ...H0,
+        got: async () => {
+          s.st.news++;
+          s.items.push({ k: 'r', id: x.id });
+          await db.put('log', { type: 'new', ts: Date.now(), courseId: x.courseId, topicId: x.topicId, mid: x.id });
+          next();
+        },
+      });
+      return;
+    }
+    // Revisão: pergunta → tentar lembrar → resposta → nota.
+    render(`${head}
+      <div class="card flash playcard" style="--mc:${colorOf(tIdx[x.topicId] ?? 0)}">
+        <p class="q">${inline(x.question)}</p>
+        ${ui.shown ? `<div class="ans"><p><b>${inline(x.answer)}</b></p><div class="mini"><span class="tag">${esc(x.title)}</span><ul>${(x.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div>${srcChip(x)}</div>` : '<p class="muted">Tente lembrar a resposta antes de ver.</p>'}
+      </div>
+      ${ui.shown ? `<div class="grades"><button class="g g1" data-act="grade" data-g="1">Não lembrei</button><button class="g g2" data-act="grade" data-g="2">Com esforço</button><button class="g g3" data-act="grade" data-g="3">Lembrei</button></div>`
+      : '<button class="btn primary wide" data-act="show">Mostrar resposta</button>'}
+      ${s.st.combo >= 3 ? `<p class="combo center">combo ${s.st.combo}</p>` : ''}${foot}`, {
+      ...H0,
+      show: () => { ui.shown = true; draw(); },
+      grade: async (el) => {
+        const g = +el.dataset.g, now = Date.now();
+        const upd = schedule(x, g, now);
+        await db.put('micros', upd);
+        await db.put('log', { type: 'micro', ts: now, courseId: x.courseId, topicId: x.topicId, grade: g });
+        if (tierUp(x, upd)) s.st.ups.push(tier(upd));
+        s.st.rev++; if (g >= 2) s.st.rem++;
+        s.st.combo = g === 3 ? s.st.combo + 1 : 0; s.st.maxCombo = Math.max(s.st.maxCombo, s.st.combo);
+        if (upd.due - now < 20 * 60000 && s.items.slice(s.i + 1).filter((y) => y.id === x.id).length < 2) s.items.push({ k: 'r', id: x.id });
+        next();
+      },
+    });
+  }
+  async function finish() {
+    const snap = await gameSnapshot();
+    const fresh = snap.achievements.filter((a) => a.ok && !s.had.includes(a.id));
+    const day = daily(snap.log);
+    const st = s.st;
+    sess = null; saveSession();
+    await db.put('log', { type: 'session', ts: Date.now(), courseId: course.id });
+    render(`<div class="card hero end">
+        ${ring(day.today / GOAL, 96, 10, day.done ? '✓' : String(day.today))}
+        <p><b>Sessão concluída</b></p>
+        <p>${st.rev} revis${st.rev === 1 ? 'ão' : 'ões'} · lembrou de ${st.rem}${st.qn ? ` · ${st.qok}/${st.qn} questões certas` : ''}${st.news ? ` · ${st.news} objetivo(s) novo(s)` : ''}</p>
+        ${st.over ? `<p class="small coraltxt">${st.over} erro(s) com "certeza": os pontos mais perigosos para a prova.</p>` : ''}
+        <p class="muted small">${day.done ? 'Meta do dia cumprida.' : `Faltam ${GOAL - day.today} revisões para a meta do dia.`}${day.streak ? ` 🔥 ${day.streak} dia(s) seguido(s).` : ''}</p>
+      </div>
+      ${fresh.map((a) => `<div class="card badge new"><span class="medal">🏅</span><div><b>Conquista: ${esc(a.name)}</b><p class="muted small">${esc(a.how)}</p></div></div>`).join('')}
+      <a class="btn primary wide" href="#/hoje">Voltar ao início</a>
+      <a class="btn wide ghost" href="#/mapa">Ver o mapa</a>`);
+  }
+  draw();
+}
+
+// ---------- MAPA DE DOMÍNIO ----------
+async function viewMapa() {
+  setTab('mapa');
+  const now = Date.now();
+  const st = await courseStats(now);
+  render(`
+    <h1>Mapa de domínio</h1>
+    <p class="muted">Cada quadrado é um objetivo de aprendizagem. <span class="lg t-d"></span> domina · <span class="lg t-l"></span> aprendendo · <span class="lg t-f"></span> esquecendo · <span class="lg t-n"></span> novo</p>
+    ${st.mods.map((x) => {
+      const c = { d: 0, l: 0, f: 0, n: 0 }; for (const m of x.mm) c[tileOf(m, now)]++;
+      return `<div class="card mod">
+        <a class="row between modh" href="#/aula/${esc(x.t.id)}"><b>${esc(x.t.title)}</b><span class="muted">peso ${fmtW(x.w)}%</span></a>
+        ${x.mm.length ? `<div class="tiles">${x.mm.map((m) => `<button class="tile t-${tileOf(m, now)}" data-act="obj" data-id="${esc(m.id)}" title="${esc(m.title)}" aria-label="${esc(m.title)}"></button>`).join('')}</div>
+          <p class="muted small">${c.d} domina · ${c.l} aprendendo · ${c.f} esquecendo · ${c.n} novo${c.n === 1 ? '' : 's'}${x.n ? ` · acerto ${pct(x.raw)}` : ''}</p>`
+        : `<p class="muted small">Sem objetivos ainda. <a class="link" href="#/aula/${esc(x.t.id)}">Gerar</a></p>`}
+      </div>`;
+    }).join('') || '<p class="muted">Sem módulos. <a class="link" href="#/fontes">Adicione uma fonte.</a></p>'}
+    <p class="muted">Toque num quadrado: revisar só aquele objetivo.</p>
+    <a class="btn wide ghost" href="#/progresso">Progresso detalhado e conquistas</a>`, {
+    obj: async (el) => { const m = await db.get('micros', el.dataset.id); if (m) review([m]); },
+  });
 }
 
 // ---------- SIMULADOS ----------
@@ -579,7 +867,7 @@ async function viewSimulados() {
       <details class="sub"><summary>Tópicos (${withQ.length})</summary>${withQ.map((t) => `<label class="check"><input type="checkbox" class="s-top" value="${esc(t.id)}" checked> ${esc(t.title)}</label>`).join('')}</details>
       ${wrongIds.size ? `<label class="check"><input type="checkbox" id="s-wrong"> Só as que errei da última vez (${wrongIds.size})</label>` : ''}
       <button class="btn primary wide" data-act="start">Começar simulado</button>
-    </div>` : '<div class="card"><p>Os simulados usam as questões de cada tópico. Gere as questões na aba Aulas para começar.</p><a class="btn primary" href="#/aulas">Ir para as aulas</a></div>'}
+    </div>` : '<div class="card"><p>Os simulados usam as questões de cada módulo. Adicione uma fonte para gerar as questões.</p><a class="btn primary" href="#/fontes">Ir para Fontes</a></div>'}
     ${attempts.length ? `<h2>Histórico</h2><ul class="list">${attempts.slice(0, 20).map((a) => `<li><a class="trow" href="#/resultado/${esc(a.id)}"><span class="tt"><b>${a.challenge ? 'Desafio · ' : ''}${Math.round(100 * a.right / a.total)}% · ${a.right}/${a.total}</b><span class="st">${new Date(a.ts).toLocaleDateString('pt-BR')} · ${Math.round(a.secs / 60)} min</span></span><span class="chev">›</span></a></li>`).join('')}</ul>` : ''}`, {
     start: () => {
       const chosen = new Set([...document.querySelectorAll('.s-top:checked')].map((x) => x.value));
@@ -591,7 +879,7 @@ async function viewSimulados() {
       const byT = {}; for (const q of shuffle(pool)) (byT[q.topicId] ||= []).push(q);
       const pick = []; const keys = Object.keys(byT);
       for (let k = 0; pick.length < n; k++) { const l = byT[keys[k % keys.length]]; if (l.length) pick.push(l.pop()); if (keys.every((x) => !byT[x].length)) break; }
-      sim = { qs: shuffle(pick), answers: {}, i: 0, start: Date.now(), timed: $('s-time').value === '1', limit: n * course.secs };
+      sim = { qs: shuffle(pick).map(shuffleQ), answers: {}, i: 0, start: Date.now(), timed: $('s-time').value === '1', limit: n * course.secs };
       go('#/sim');
     },
   });
@@ -623,7 +911,7 @@ function viewSim() {
         <button class="btn" data-act="prev" ${s.i ? '' : 'disabled'}>‹ Anterior</button>
         ${s.i < s.qs.length - 1 ? '<button class="btn primary" data-act="next">Próxima ›</button>' : '<button class="btn primary" data-act="finish">Finalizar</button>'}
       </div>`, {
-      quit: () => { if (confirm('Sair do simulado? As respostas não serão salvas.')) { const back = s.challenge ? '#/progresso' : '#/simulados'; sim = null; go(back); } },
+      quit: () => { if (confirm('Sair do simulado? As respostas não serão salvas.')) { const back = s.challenge ? '#/aula/' + s.challenge : '#/simulados'; sim = null; go(back); } },
       ans: (el) => { s.answers[q.id] = +el.dataset.j; draw(); },
       prev: () => { s.i--; draw(); },
       next: () => { s.i++; draw(); },
@@ -655,7 +943,7 @@ async function viewResult(id) {
   render(`
     <button class="back" data-act="back">‹ Simulados</button>
     <div class="card hero">${a.challenge ? `<p class="kicker">Desafio · ${esc(tName[a.challenge] || '')}</p>` : ''}<p class="big">${Math.round(100 * a.right / a.total)}%</p><p>${a.right} de ${a.total} certas · ${Math.floor(a.secs / 60)} min ${a.secs % 60} s</p>
-      ${a.challenge ? (a.right / a.total >= 0.7 ? '<p class="win">★ Estrela do desafio conquistada</p>' : '<p class="muted small">A estrela do desafio sai com 70% ou mais. Revise as micro-aulas e tente de novo.</p>') : ''}</div>
+      ${a.challenge ? (a.right / a.total >= 0.7 ? '<p class="win">✓ Desafio superado (70% ou mais)</p>' : '<p class="muted small">Meta do desafio: 70% ou mais. Revise os objetivos do módulo e tente de novo.</p>') : ''}</div>
     <h2>Por tópico</h2>
     <div class="card">${Object.entries(a.byTopic).sort((x, y) => x[1].r / x[1].n - y[1].r / y[1].n).map(([t, v]) => `<div class="row between small"><span>${esc(tName[t] || 'Tópico excluído')}</span><b>${v.r}/${v.n}</b></div>${bar(v.r / v.n, v.r / v.n < 0.6 ? 'low' : '')}`).join('')}</div>
     <h2>Correção</h2>
@@ -667,87 +955,41 @@ async function viewResult(id) {
   });
 }
 
-// ---------- ÁLBUM: as micro-aulas do módulo como cartas que evoluem com a memória ----------
-async function viewAlbum(id) {
-  setTab('prog');
-  const i = topics.findIndex((t) => t.id === id);
-  if (i < 0) return go('#/progresso');
-  const ms = (await db.by('micros', 'topicId', id)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const order = { ouro: 0, prata: 1, bronze: 2, new: 3 };
-  const cnt = { new: 0, bronze: 0, prata: 0, ouro: 0 }; for (const m of ms) cnt[tier(m)]++;
-  render(`<button class="back" data-act="back">‹ Trilha</button>
-    <p class="kicker">Álbum · módulo ${i + 1}</p>
-    <h1>${esc(topics[i].title)}</h1>
-    <p class="muted small">A carta sobe de nível conforme a memória dura: <span class="tier t-bronze">Bronze</span> revisada · <span class="tier t-prata">Prata</span> 7+ dias · <span class="tier t-ouro">Ouro</span> 30+ dias.</p>
-    <p><b>${cnt.ouro}</b> ouro · <b>${cnt.prata}</b> prata · <b>${cnt.bronze}</b> bronze · <b>${cnt.new}</b> novas</p>
-    <div class="album" style="--mc:${colorOf(i)}">${[...ms].sort((a, b) => order[tier(a)] - order[tier(b)]).map((m) => `<details class="pcard t-${tier(m)}"><summary><span class="tier t-${tier(m)}">${TIERS[tier(m)]}</span><b>${esc(m.title)}</b></summary><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></details>`).join('') || '<p class="muted">Sem micro-aulas ainda.</p>'}</div>
-    ${ms.length ? `<a class="btn primary wide" href="#/micro/${esc(id)}">Revisar este módulo</a>` : ''}`, {
-    back: () => go('#/progresso'),
-  });
+// ---------- PROGRESSO DETALHADO (aberto pelo Mapa) ----------
+function shuffleQ(q) { const perm = shuffle(q.options.map((_, j) => j)); return { ...q, options: perm.map((j) => q.options[j]), correct: perm.indexOf(q.correct) }; }
+async function startChallenge(id) {
+  const pool = shuffle(await db.by('questions', 'topicId', id)).slice(0, 10).map(shuffleQ);
+  if (!pool.length) return toast('Este módulo ainda não tem questões.');
+  sim = { qs: pool, answers: {}, i: 0, start: Date.now(), timed: true, limit: pool.length * course.secs, challenge: id };
+  go('#/sim');
 }
-
-// ---------- PROGRESSO ----------
 async function viewProgress() {
-  setTab('prog');
+  setTab('mapa');
   const now = Date.now();
-  const [ms, attempts, log] = course ? await Promise.all([db.by('micros', 'courseId', course.id), db.by('attempts', 'courseId', course.id), db.all('log')]) : [[], [], []];
-  const at = attempts.sort((a, b) => a.ts - b.ts);
-  const rows = topics.map((t) => {
-    const mm = ms.filter((m) => m.topicId === t.id && m.state !== 'new');
-    const mem = mm.length ? mm.reduce((a, m) => a + retrievability(m, now), 0) / mm.length : null;
-    let r = 0, n = 0; for (const a of at) { const b = a.byTopic[t.id]; if (b) { r += b.r; n += b.n; } }
-    const simAcc = n ? r / n : null;
-    const mastery = (t.readAt ? 0.2 : 0) + 0.4 * (mem ?? 0) + 0.4 * (simAcc ?? 0);
-    return { t, mem, simAcc, mastery };
-  });
-  const ready = rows.length ? rows.reduce((a, x) => a + x.mastery, 0) / rows.length : 0;
-  const days = new Set(log.filter((l) => ['micro', 'read', 'sim'].includes(l.type)).map((l) => dayKey(l.ts)));
-  let streak = 0; let d = new Date(); if (!days.has(dayKey(d))) d = new Date(now - DAY);
-  while (days.has(dayKey(d))) { streak++; d = new Date(d.getTime() - DAY); }
+  const st = await courseStats(now);
+  const at = [...st.at].sort((a, b) => a.ts - b.ts);
+  const day = daily(st.log, now);
+  const ach = (await gameSnapshot()).achievements;
   const last = at.slice(-3);
-  const dte = course?.examDate ? Math.ceil((new Date(course.examDate + 'T12:00:00') - now) / DAY) : null;
-  const mods = topics.map((t, i) => ({ t, i, ...moduleState(t, ms, at, now), nq: 0 }));
-  const allQ = course ? await db.by('questions', 'courseId', course.id) : [];
-  for (const x of mods) x.nq = allQ.filter((q) => q.topicId === x.t.id).length;
-  const ach = achievements({ log, micros: await db.all('micros'), modules: mods });
-  const totalStars = mods.reduce((a, x) => a + x.count, 0);
-  const day = daily(log, now);
-  render(`
-    <h1>Trilha</h1>
-    <p class="muted">${totalStars} de ${mods.length * 3} estrelas · 🔥 ${day.streak} dia(s) seguido(s) · hoje ${day.today}/${GOAL}</p>
-    <ol class="trail">${mods.map((x) => `<li class="station ${x.count === 3 ? 'full' : x.count ? 'some' : ''}" style="--mc:${colorOf(x.i)}">
-      <span class="dot">${x.count === 3 ? '★' : x.i + 1}</span>
-      <div class="sbody">
-        <div class="row between"><b>${esc(x.t.title)}</b>${starsHtml(x.stars)}</div>
-        <p class="muted small">${x.n ? `${x.seen}/${x.n} revisadas · memória ${pct(x.mem)}${x.best != null ? ` · desafio ${pct(x.best)}` : ''}` : 'Sem micro-aulas ainda'}</p>
-        ${x.n ? `<p class="small coll"><span class="tier t-ouro">${x.tiers.ouro}</span><span class="tier t-prata">${x.tiers.prata}</span><span class="tier t-bronze">${x.tiers.bronze}</span><span class="tier t-new">${x.tiers.new}</span></p>` : ''}
-        <div class="row">${x.n ? `<a class="btn small" href="#/micro/${esc(x.t.id)}">Revisar</a><a class="btn small ghost" href="#/album/${esc(x.t.id)}">Álbum</a>` : `<a class="btn small" href="#/aula/${esc(x.t.id)}">Gerar micro-aulas</a>`}${x.nq >= 3 ? `<button class="btn small ${x.stars[2] ? 'ghost' : 'primary'}" data-act="challenge" data-id="${esc(x.t.id)}">Desafio</button>` : ''}</div>
-      </div></li>`).join('')}</ol>
-    <h2>Conquistas <span class="muted small">${ach.filter((a) => a.ok).length}/${ach.length}</span></h2>
-    <div class="badges">${ach.map((a) => `<div class="badge ${a.ok ? 'ok' : ''}" title="${esc(a.how)}"><span class="medal">${a.ok ? '🏅' : '○'}</span><b>${esc(a.name)}</b><span>${esc(a.how)}</span></div>`).join('')}</div>
-    <h2>Progresso</h2>
-    <div class="card hero ready">
-      <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true"><circle cx="60" cy="60" r="50" fill="none" stroke="var(--line)" stroke-width="12"/><circle cx="60" cy="60" r="50" fill="none" stroke="var(--accent)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${(314 * ready).toFixed(1)} 314" transform="rotate(-90 60 60)"/></svg>
-      <div><p class="big">${Math.round(ready * 100)}%</p><p>domínio estimado do curso</p><p class="muted small">Aula lida (20%) + memória das micro-aulas (40%) + acerto nos simulados (40%), média dos tópicos.</p></div>
-    </div>
+  render(`<button class="back" data-act="back">‹ Mapa</button>
+    <h1>Progresso</h1>
     <div class="stats">
-      <div><b>${topics.filter((t) => t.readAt).length}/${topics.length}</b><span>aulas lidas</span></div>
+      <div><b>${st.chance != null ? Math.round(st.chance * 100) + '%' : '–'}</b><span>prontidão</span></div>
+      <div><b>${pct(st.score)}</b><span>acerto estimado (ponderado pelos pesos)</span></div>
       <div><b>${last.length ? pct(last.reduce((a, x) => a + x.right / x.total, 0) / last.length) : '–'}</b><span>últimos simulados</span></div>
-      <div><b>${streak}</b><span>dia(s) seguidos</span></div>
-      ${dte != null ? `<div><b>${Math.max(0, dte)}</b><span>dias até a prova</span></div>` : ''}
+      <div><b>${day.streak}</b><span>dia(s) seguidos</span></div>
+      <div><b>${topics.filter((t) => t.readAt).length}/${topics.length}</b><span>aulas lidas</span></div>
     </div>
+    <p class="muted small">A prontidão compara o acerto estimado de cada módulo, ponderado pelo peso na prova, com a nota de corte (${Math.round(st.pass * 100)}%), levando em conta quantas respostas já existem. É uma estimativa: fica mais confiável com mais simulados.</p>
     ${at.length >= 2 ? `<h2>Simulados ao longo do tempo</h2><div class="card">${simChart(at)}</div>` : ''}
-    <h2>Por tópico</h2>
+    <h2>Por módulo</h2>
     <div class="card">
-      ${rows.map((x) => `<a class="prow" href="#/aula/${esc(x.t.id)}"><div class="row between"><b>${esc(x.t.title)}</b><span class="muted small">${Math.round(x.mastery * 100)}%</span></div>${bar(x.mastery, x.mastery < 0.5 ? 'low' : '')}
-        <div class="row between muted small"><span>${x.t.readAt ? '✓ aula lida' : x.t.lesson ? 'aula não lida' : 'sem aula'}</span><span>memória ${pct(x.mem)}</span><span>simulados ${pct(x.simAcc)}</span></div></a>`).join('') || '<p class="muted">Sem tópicos.</p>'}
-    </div>`, {
-    challenge: (el) => {
-      const id = el.dataset.id;
-      const pool = shuffle(allQ.filter((q) => q.topicId === id)).slice(0, 10);
-      sim = { qs: pool, answers: {}, i: 0, start: Date.now(), timed: true, limit: pool.length * course.secs, challenge: id };
-      go('#/sim');
-    },
+      ${st.mods.map((x) => `<a class="prow" href="#/aula/${esc(x.t.id)}"><div class="row between"><b>${esc(x.t.title)}</b><span class="muted small">peso ${fmtW(x.w)}%</span></div>${bar(x.acc, x.acc < 0.6 ? 'coral' : 'dark')}
+        <div class="row between muted small"><span>acerto ${pct(x.raw)}${x.n ? ` (${x.n})` : ''}</span><span>memória ${pct(x.mem)}</span><span>${x.t.readAt ? '✓ aula lida' : x.t.lesson ? 'aula não lida' : 'sem aula'}</span></div></a>`).join('') || '<p class="muted">Sem módulos.</p>'}
+    </div>
+    <h2>Conquistas <span class="muted small">${ach.filter((a) => a.ok).length}/${ach.length}</span></h2>
+    <div class="badges">${ach.map((a) => `<div class="badge ${a.ok ? 'ok' : ''}" title="${esc(a.how)}"><span class="medal">${a.ok ? '🏅' : '○'}</span><b>${esc(a.name)}</b><span>${esc(a.how)}</span></div>`).join('')}</div>`, {
+    back: () => go('#/mapa'),
   });
 }
 function simChart(at) {
@@ -827,7 +1069,7 @@ async function viewSettings() {
       const k = $('sv-k').value.trim();
       try { await api('/key', { method: 'POST', body: { anthropicKey: k } }); toast('Chave salva no servidor ✓'); viewSettings(); } catch (e) { toast(e.message, 6000); }
     },
-    importold: async () => { const n = await importOld(); toast(`${n} curso(s) importado(s).`); go('#/aulas'); },
+    importold: async () => { const n = await importOld(); toast(`${n} curso(s) importado(s).`); go('#/fontes'); },
     wipe: async () => {
       if (!confirm('Apagar todos os cursos, aulas e progresso deste aparelho?' + (serverOn() ? ' (Este aparelho será desconectado do servidor antes; a cópia do servidor fica intacta.)' : ''))) return;
       settings.set({ server: '', token: '' }); resetSync();
@@ -871,7 +1113,7 @@ async function importBackup(file) {
     for (const st of db.stores) { await db.clear(st); await db.putMany(st, data[st] || []); }
     settings.set({ course: data.course || '' });
     toast('Backup importado.');
-    go('#/aulas');
+    go('#/fontes');
   } catch (e) { toast('Erro ao importar: ' + e.message, 6000); }
 }
 
@@ -882,13 +1124,17 @@ async function route() {
   cleanup?.(); cleanup = null;
   const [, name = '', arg] = (location.hash || '#/').split('/');
   view = name;
+  document.body.classList.toggle('insession', name === 'sessao');
   await load();
   header();
   try {
     if (name === 'ajustes') return await viewSettings();
     if (!course || name === 'novo') return await viewCourse(false);
     if (name === 'curso') return await viewCourse(true);
-    if (name === 'aulas') return await viewAulas();
+    if (name === 'fontes' || name === 'aulas') return await viewFontes();
+    if (name === 'fonte') return await viewFonteNova(arg);
+    if (name === 'mapa') return await viewMapa();
+    if (name === 'sessao') return await viewSessao();
     if (name === 'aula') return await viewAula(arg);
     if (name === 'ler') return await viewLer(arg);
     if (name === 'notas') return await viewNotas();
@@ -896,8 +1142,8 @@ async function route() {
     if (name === 'sim') return viewSim();
     if (name === 'resultado') return await viewResult(arg);
     if (name === 'progresso') return await viewProgress();
-    if (name === 'album') return await viewAlbum(arg);
-    return await viewMicro(name === 'micro' ? arg : undefined);
+    if (name === 'micro' && arg) return await viewMicro(arg);
+    return await viewHoje();
   } catch (e) {
     console.error(e);
     render(`<div class="card warn">Erro: ${esc(e.message)}</div><a class="btn" href="#/">Início</a>`);

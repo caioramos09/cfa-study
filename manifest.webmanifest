@@ -2,7 +2,7 @@
   "name": "Estudos",
   "short_name": "Estudos",
   "description": "Aulas, micro-aulas, simulados e progresso para suas provas",
-  "start_url": "./#/micro",
+  "start_url": "./#/hoje",
   "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",

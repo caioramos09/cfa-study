@@ -63,6 +63,7 @@ async function call({ system, user, schema, maxTokens = 24000, effort = 'medium'
   }
 }
 
+const SOURCE_RULE = 'where this comes from in the source material, as precisely as the material allows (e.g. "Reading 31, p. 214" or the section heading); an empty string when there is no source material. Never invent page numbers.';
 const S = (props, extra = {}) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props, ...extra });
 const str = { type: 'string' };
 const strs = { type: 'array', items: str };
@@ -113,9 +114,10 @@ export async function generateLesson(course, topic, all, onProgress, jobId) {
 export async function generateMicros(course, topic, all, onProgress, jobId) {
   const data = await call({
     system: `You create micro-lessons for REVIEW: the learner has already studied this topic and needs to remember it for the exam.
-- "micros": 8-14 micro-lessons covering the most testable ideas of the topic, from the most important to the least. Each is about ONE idea: "title" (short); "points": 2-4 bullets of at most 25 words each, dense and exam-oriented (definitions, rules, numbers, exceptions, formulas); "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences.`,
+- Each micro-lesson is one learning objective of the exam.
+- "micros": 8-14 micro-lessons covering the most testable ideas of the topic, from the most important to the least. Each is about ONE idea: "title" (short); "points": 2-4 bullets of at most 25 words each, dense and exam-oriented (definitions, rules, numbers, exceptions, formulas); "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences; "source": ${SOURCE_RULE}`,
     user: context(course, topic, all),
-    schema: S({ micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str }) } }),
+    schema: S({ micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str, source: str }) } }),
     maxTokens: 12000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 8000))),
     jobId,
@@ -128,9 +130,9 @@ export async function generateQuestions(course, topic, all, onProgress, jobId) {
   const n = Math.min(5, Math.max(3, +course.options || 4));
   const data = await call({
     system: `You write exam-style multiple-choice questions on one topic.
-- "questions": 10-15 questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas.`,
+- "questions": 10-15 questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas. "source": ${SOURCE_RULE}`,
     user: context(course, topic, all),
-    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] } }) } }),
+    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }, source: str }) } }),
     maxTokens: 16000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 11000))),
     jobId,
