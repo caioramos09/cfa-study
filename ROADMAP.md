@@ -24,6 +24,9 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 3.1: mais fiel ao visual do protótipo (14/12/2026) 🟢
+- Coluna estreita também no Mac (520 px), abas só com texto, sem barra no topo nas 4 abas (curso e engrenagem na linha da data do Hoje), cartões sem borda e mais arredondados, sessão sem nada além da fila.
+
 ### 3.0: app no formato do protótipo de handoff (13/12/2026) 🟢
 Pedido do usuário: "o app não tá nada parecido com o que você prometeu" → seguir o protótipo (Hoje · Mapa · Fontes · Simulado), decisões por minha conta.
 - **Hoje**: data, curso e dias até a prova · **Prontidão** (chance estimada de aprovação: acerto por módulo ponderado pelo peso da prova, comparado à nota de corte, com a incerteza pelo nº de respostas; só aparece com 10+ respostas) · **Sessão de hoje** com um botão (revisões vencidas + objetivos novos + questões mistas dos módulos que mais tiram pontos) · **Onde você mais perde pontos** · meta do dia, sequência e conquistas numa linha.

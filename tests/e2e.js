@@ -99,7 +99,7 @@ function sse(text) {
   check(c1.courses.length === 2 && c1.courses.find((c) => c.name === 'CFA Level II').track === 'CFA' && c1.topics.length === 4, 'importa cursos e tópicos do app antigo (trilha CFA detectada)');
 
   // ---- 2. Chave da API ----
-  await page.click('.gear');
+  await page.click('a[href="#/ajustes"]:visible');
   await waitTitle('Ajustes');
   await page.fill('#k', 'sk-ant-test');
   await page.click('[data-act=save]');
@@ -255,7 +255,7 @@ function sse(text) {
   await page.screenshot({ path: path.join(OUT, 'v3-7-hoje-calibrado.png'), fullPage: true });
 
   // ---- 8. Trocar de curso: CFA não mistura com CFP ----
-  await page.selectOption('.pick', { label: 'CFA Level II' });
+  await page.selectOption('.inpick', { label: 'CFA Level II' });
   await page.click('#tabs a[data-tab=fontes]');
   await waitTitle('Fontes');
   const cfa = await page.textContent('main');
@@ -279,7 +279,7 @@ function sse(text) {
   check((await page.textContent('.part .st.bad')).includes('Chave da API inválida'), 'erro de geração aparece com motivo claro');
 
   // ---- 10. Backup ----
-  await page.click('.gear');
+  await page.click('a[href="#/ajustes"]:visible');
   await waitTitle('Ajustes');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'estudos2-backup.json'); await dl.saveAs(bk);

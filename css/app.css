@@ -16,7 +16,7 @@
 * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 'Schibsted Grotesk', -apple-system, system-ui, sans-serif; overflow-x: clip; }
-#hdr, main { max-width: 720px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+#hdr, main { max-width: 520px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
 #hdr { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: calc(env(safe-area-inset-top) + 12px); padding-bottom: 4px; }
 main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .brand { font-weight: 800; font-size: 1.1rem; }
@@ -35,7 +35,7 @@ p { margin: 0 0 10px; }
 a { color: var(--accent); }
 .link { font-weight: 600; text-decoration: none; }
 
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin: 12px 0; }
+.card { background: var(--card); border: 1px solid transparent; border-radius: 20px; padding: 16px; margin: 12px 0; }
 .card.soft { background: color-mix(in srgb, var(--hl) 22%, var(--card)); }
 .card.warn { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--card)); }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -149,8 +149,9 @@ details.sub { margin: 10px 0; }
 
 /* Abas e aviso */
 #tabs { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--line); padding: 6px max(8px, env(safe-area-inset-left)) calc(6px + env(safe-area-inset-bottom)); z-index: 10; }
-#tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .72rem; font-weight: 600; color: var(--muted); text-decoration: none; padding: 4px 0; }
-#tabs a.on { color: var(--accent); }
+#tabs { justify-content: center; }
+#tabs a { flex: 1; max-width: 130px; display: flex; justify-content: center; font-size: .95rem; font-weight: 500; color: var(--muted); text-decoration: none; padding: 12px 0; }
+#tabs a.on { color: var(--accent); font-weight: 800; }
 #toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: .9rem; max-width: 90vw; opacity: 0; pointer-events: none; transition: .25s; z-index: 20; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -243,3 +244,16 @@ span.tile { display: inline-block; width: 16px; flex: none; }
 .modh span { white-space: nowrap; }
 .sesshead span { white-space: nowrap; }
 .sesshead span:last-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; text-align: right; }
+
+/* v3.1: mais fiel ao protótipo (sem barra no topo nas abas; curso na linha da data) */
+body:is([data-view=hoje], [data-view=mapa], [data-view=fontes], [data-view=simulados], [data-view=sessao], [data-view=sim]) #hdr { display: none; }
+body:is([data-view=hoje], [data-view=mapa], [data-view=fontes], [data-view=simulados], [data-view=sessao], [data-view=sim]) main { padding-top: calc(env(safe-area-inset-top) + 18px); }
+.dateline { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.dateline p { margin: 0; color: var(--muted); line-height: 1.5; }
+.dateline .gear { margin: -6px -8px 0 0; }
+.inpick { font: inherit; color: var(--muted); background: transparent; border: 0; padding: 0 14px 0 0; margin: 0; width: auto; max-width: 60vw; appearance: none; -webkit-appearance: none; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: right 4px top 55%, right 0 top 55%; background-size: 4px 4px; background-repeat: no-repeat; }
+.readiness .rtxt { font-size: 12px; }
+h1 { letter-spacing: -.02em; }
+.sesshead { gap: 12px; }
+.sesshead span:first-child { flex: none; }
+.inpick { field-sizing: content; }

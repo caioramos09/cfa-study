@@ -76,12 +76,14 @@ const GLOBAL = {
     route();
   },
 };
-function header() {
-  hdr.innerHTML = course ? `
-    <select class="pick" data-change="pickcourse" aria-label="Curso">
+const GEAR = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>';
+const courseSelect = (cls) => `<select class="${cls}" data-change="pickcourse" aria-label="Curso">
       ${[...new Set(courses.map(trackOf))].map((tr) => `<optgroup label="${esc(tr || 'Outros cursos')}">${courses.filter((c) => trackOf(c) === tr).map((c) => `<option value="${esc(c.id)}" ${c.id === course.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}
       <option value="__new">＋ Novo curso…</option>
-    </select>
+    </select>`;
+function header() {
+  hdr.innerHTML = course ? `
+    ${courseSelect('pick')}
     <a class="gear" href="#/ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></a>`
     : '<span class="brand">Estudos</span><a class="gear" href="#/ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></a>';
 }
@@ -319,7 +321,7 @@ async function viewFontes() {
     </div>
     ${missing.length > 1 ? `<button class="btn wide ghost" data-act="bulk">Gerar com IA os ${missing.length} módulos vazios</button>` : ''}
     ${topics.map((t) => sourceCard(t, count(ms, t.id), count(qs, t.id))).join('')}
-    <p class="center"><a class="link" href="#/notas">Minhas anotações</a> · <a class="link" href="#/curso">Editar curso</a></p>`, {
+    <p class="center"><a class="link" href="#/notas">Minhas anotações</a> · <a class="link" href="#/curso">Editar curso</a> · <a class="link" href="#/ajustes">Ajustes</a></p>`, {
     bulk: () => gen.add(missing.map((t) => t.id), ['micros', 'questions', 'lesson']),
   });
 }
@@ -687,10 +689,10 @@ async function viewHoje() {
   const doneToday = st.log.some((l) => l.type === 'session' && l.courseId === course.id && dayKey(l.ts) === dayKey(now));
   const onlyExtra = doneToday && !plan.reviews && !plan.news;
   render(`
-    <p class="dateline">${wd[0].toUpperCase() + wd.slice(1)}, ${d.getDate()} ${mo} · ${esc(course.name)}${dte != null ? ` · ${dte > 0 ? `prova em ${dte} dia${dte > 1 ? 's' : ''}` : dte === 0 ? 'prova hoje' : 'prova já passou'}` : ''}</p>
+    <div class="dateline"><p>${wd[0].toUpperCase() + wd.slice(1)}, ${d.getDate()} ${mo} · <span class="inpickw">${courseSelect('inpick')}</span>${dte != null ? ` · ${dte > 0 ? `prova em ${dte} dia${dte > 1 ? 's' : ''}` : dte === 0 ? 'prova hoje' : 'prova já passou'}` : ''}</p><a class="gear" href="#/ajustes" aria-label="Ajustes">${GEAR}</a></div>
     <h1>${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}</h1>
     <div class="card readiness">
-      ${ring(st.chance ?? 0, 64, 8, st.chance != null ? Math.round(st.chance * 100) + '%' : '–')}
+      ${ring(st.chance ?? 0, 52, 6, st.chance != null ? Math.round(st.chance * 100) + '%' : '–')}
       <div><b>Prontidão</b><p class="muted">${st.chance != null ? `chance estimada de aprovação hoje, calibrada pelos simulados (${st.N} respostas)` : `responda ${10 - st.N} questão(ões), na sessão ou num simulado, para calibrar a chance de aprovação`}</p></div>
     </div>
     <div class="card sess">
@@ -1126,6 +1128,7 @@ async function route() {
   view = name;
   document.body.classList.toggle('insession', name === 'sessao');
   await load();
+  document.body.dataset.view = course ? (name || 'hoje') : 'novo';
   header();
   try {
     if (name === 'ajustes') return await viewSettings();
