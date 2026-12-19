@@ -34,6 +34,8 @@ function answerFor(body) {
   const sc = body.output_config.format.schema;
   if (sc.properties.ok) return { ok: true };
   if (sc.properties.topics) return { topics: ['Gramática', 'Lógica', 'Retórica'] };
+  if (sc.properties.faq) return { faq: [{ q: 'Quando uso PV e quando uso FV?', a: 'PV traz o valor para hoje; FV leva para o futuro.' }, { q: 'Taxa maior aumenta ou diminui o PV?', a: 'Diminui: \\(PV = FV/(1+r)\\).' }] };
+  if (sc.properties.formulas) return { summary: 'Valor do dinheiro no tempo em uma página.', sections: [{ heading: 'Base', bullets: ['PV cai quando a taxa sobe', 'Prazo maior, PV menor'] }], formulas: [{ latex: 'PV = \\frac{FV}{(1+r)^N}', meaning: 'r taxa por período; N períodos' }], traps: ['Misturar taxa anual com período mensal'], example: '110 em 1 ano a 10%: PV = 100.' };
   if (sc.properties.sections) return lesson;
   if (sc.properties.text) return { text: 'Explicação **simples**: pense no PV como o preço hoje de um dinheiro que só chega depois.\n\nPara lembrar: \\(PV = FV/(1+r)\\).' };
   if (sc.properties.micros) return { micros: drill(4).micros };
@@ -271,6 +273,46 @@ function sse(text) {
   await page.waitForSelector('.readiness');
   check(/\d+%/.test(await page.textContent('.readiness .rtxt')), 'prontidão calibrada depois de 10+ respostas');
   await page.screenshot({ path: path.join(OUT, 'v3-7-hoje-calibrado.png'), fullPage: true });
+
+  // ---- 7b. Revisão rápida do módulo: dúvidas comuns, resumo de 1 página, questões mais prováveis, guia ----
+  await page.click('#tabs a[data-tab=fontes]');
+  await waitTitle('Fontes');
+  await page.click('.card.src');
+  await page.waitForSelector('[data-act=gen][data-k=faq]');
+  await page.click('[data-act=gen][data-k=faq]');
+  await page.waitForSelector('a[href^="#/duvidas/"]', { timeout: 20000 });
+  await page.click('[data-act=gen][data-k=sheet]');
+  await page.waitForSelector('a[href^="#/resumo/"]', { timeout: 20000 });
+  await page.click('[data-act=gen][data-k=likely]');
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('questões, entram nos simulados'), null, { timeout: 20000 });
+  const likReq = bodies.find((b) => b.body.system.includes('MOST LIKELY'));
+  check(!!likReq && !!likReq.body.output_config.format.schema.properties.questions.items.properties.why, 'questões "mais prováveis" pedidas com o motivo de cada uma');
+  await page.screenshot({ path: path.join(OUT, 'v3-8-modulo.png'), fullPage: true });
+  await page.click('a[href^="#/duvidas/"]');
+  await page.waitForSelector('.faq');
+  check((await page.$$('.faq')).length === 2 && !!(await page.$('.faq .katex')), 'dúvidas mais comuns do módulo, com resposta');
+  await page.click('[data-act=back]');
+  await page.click('a[href^="#/resumo/"]');
+  await page.waitForSelector('.sheet');
+  check((await page.$$('.sheet .sbox')).length === 4 && !!(await page.$('.sheet .katex')) && (await page.textContent('.sheet')).includes('Pegadinhas') && !!(await page.$('[data-act=print]')), 'resumo de 1 página: blocos, fórmula, pegadinhas, exemplo e imprimir');
+  await page.screenshot({ path: path.join(OUT, 'v3-9-resumo.png'), fullPage: true });
+  await page.click('#tabs a[data-tab=sim]');
+  await waitTitle('Simulados');
+  check((await page.textContent('label:has(#s-likely)')).includes('(6)'), 'simulado: opção "só as mais prováveis"');
+  await page.selectOption('#s-n', '5');
+  await page.selectOption('#s-dist', 'w');
+  await page.check('#s-likely');
+  await page.click('[data-act=start]');
+  await page.waitForSelector('#clock');
+  check((await page.textContent('main')).includes('de 5'), 'simulado pelos pesos da prova com as questões mais prováveis');
+  await page.click('[data-act=quit]');
+  await waitTitle('Simulados');
+  await page.goto('http://localhost:8765/#/guia');
+  await waitTitle('CFP (Planejar)');
+  check((await page.$$('.gmod')).length === 6 && (await page.$$('.gmod:first-of-type .sbox')).length === 4 && (await page.textContent('[data-act=genmiss]')).includes('5 resumo'), 'guia de estudos do curso: resumos por módulo e botão para gerar os que faltam');
+  await page.screenshot({ path: path.join(OUT, 'v3-10-guia.png'), fullPage: true });
+  await page.click('#tabs a[data-tab=hoje]');
+  await page.waitForSelector('.inpick');
 
   // ---- 8. Trocar de curso: CFA não mistura com CFP ----
   await page.selectOption('.inpick', { label: 'CFA Level II' });

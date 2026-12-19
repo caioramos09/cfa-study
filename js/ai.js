@@ -127,13 +127,14 @@ export async function generateMicros(course, topic, all, onProgress, jobId) {
 }
 
 // Questões no estilo da prova, para os simulados.
-export async function generateQuestions(course, topic, all, onProgress, jobId) {
+export async function generateQuestions(course, topic, all, onProgress, jobId, likely = false) {
   const n = Math.min(5, Math.max(3, +course.options || 4));
   const data = await call({
-    system: `You write exam-style multiple-choice questions on one topic.
-- "questions": 10-15 questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas. "source": ${SOURCE_RULE}`,
+    system: `You write exam-style multiple-choice questions on one topic.${likely ? `
+FOCUS: the questions MOST LIKELY to appear on this exam for this topic. Pick the high-yield concepts this exam tests every time (core definitions, the most-used formulas, classic case situations, frequent traps), in the way this exam usually asks them. Avoid trivia and rare edge cases. Also fill "why": one sentence on why this is likely to be tested.` : ''}
+- "questions": ${likely ? '8-10' : '10-15'} questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas. "source": ${SOURCE_RULE}`,
     user: context(course, topic, all),
-    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }, source: str }) } }),
+    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }, source: str, ...(likely ? { why: str } : {}) }) } }),
     maxTokens: 16000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 11000))),
     jobId,
@@ -188,4 +189,36 @@ Write in ${lang}. Plain paragraphs separated by blank lines (or a short numbered
     model: s.model.startsWith('claude-haiku') ? s.model : 'claude-sonnet-5-5',
   });
   return String(data.text || '').trim();
+}
+
+// Dúvidas mais comuns do módulo (o que confunde quem estuda e o que a prova explora).
+export async function generateFaq(course, topic, all, onProgress, jobId) {
+  const data = await call({
+    system: `You anticipate and resolve the most common doubts learners have about one exam topic, before they get stuck.
+- "faq": 6-10 items, from the most frequent to the least. "q": the doubt as a learner would actually phrase it (confusions between similar concepts, "when do I use X vs Y", counter-intuitive rules, frequent calculation errors). "a": a clear, correct answer in 2-5 sentences, with a short example or formula when it helps.`,
+    user: context(course, topic, all),
+    schema: S({ faq: { type: 'array', items: S({ q: str, a: str }) } }),
+    maxTokens: 8000,
+    onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 5000))),
+    jobId,
+  });
+  return (data.faq || []).filter((x) => x.q && x.a);
+}
+
+// Resumo de 1 página do módulo, para revisar na véspera ou imprimir.
+export async function generateSheet(course, topic, all, onProgress, jobId) {
+  return call({
+    system: `You write a ONE-PAGE revision sheet of one exam topic (the page a top student would bring to read on the eve of the exam).
+- "summary": 1-2 sentences.
+- "sections": 3-6 blocks, each with a short "heading" and 2-5 dense "bullets" (max 22 words each): definitions, rules, numbers, exceptions.
+- "formulas": the essential formulas ("latex" without $ delimiters, "meaning" of the symbols in one line); empty array if the topic has none.
+- "traps": 3-5 classic exam traps, one line each.
+- "example": one compact worked example or mini-case (3-6 lines).
+Total about 350-600 words. No filler.`,
+    user: context(course, topic, all),
+    schema: S({ summary: str, sections: { type: 'array', items: S({ heading: str, bullets: strs }) }, formulas: { type: 'array', items: S({ latex: str, meaning: str }) }, traps: strs, example: str }),
+    maxTokens: 8000,
+    onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 4500))),
+    jobId,
+  });
 }

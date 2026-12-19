@@ -1,6 +1,6 @@
 // Estudos: cursos → tópicos. Cada tópico tem aula completa, micro-aulas (para lembrar) e questões (para os simulados).
 import { db, uid, settings } from './store.js';
-import { generateLesson, generateMicros, generateQuestions, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem } from './ai.js';
+import { generateLesson, generateMicros, generateQuestions, generateFaq, generateSheet, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem } from './ai.js';
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
@@ -124,9 +124,11 @@ function header() {
 function setTab(name) { document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name)); }
 
 // ---------- Fila de geração: cada tópico tem 3 tarefas independentes (aula, micro-aulas, questões) ----------
-const KINDS = ['micros', 'questions', 'lesson'];
-const KIND_LABEL = { lesson: 'Aula completa', micros: 'Objetivos (micro-aulas)', questions: 'Questões' };
-const KIND_DOING = { lesson: 'Escrevendo a aula', micros: 'Criando objetivos', questions: 'Criando questões' };
+const KINDS = ['micros', 'questions', 'lesson']; // o que "gerar o módulo" cria
+const EXTRA = ['faq', 'sheet', 'likely']; // revisão rápida: só quando pedido
+const ALL_KINDS = [...KINDS, ...EXTRA];
+const KIND_LABEL = { lesson: 'Aula completa', micros: 'Objetivos (micro-aulas)', questions: 'Questões', faq: 'Dúvidas mais comuns', sheet: 'Resumo de 1 página', likely: 'Questões mais prováveis' };
+const KIND_DOING = { lesson: 'Escrevendo a aula', micros: 'Criando objetivos', questions: 'Criando questões', faq: 'Levantando as dúvidas comuns', sheet: 'Escrevendo o resumo', likely: 'Prevendo as questões' };
 const jobOf = (t, k) => t.jobs?.[k]; // 'queued' | 'running' | { error, tries } | undefined
 const gen = {
   running: false, id: null, kind: null, pct: 0,
@@ -152,9 +154,9 @@ const gen = {
     try {
       for (;;) {
         const all = await db.all('topics');
-        const t = all.filter((x) => KINDS.some((k) => jobOf(x, k) === 'queued')).sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0) || a.order - b.order)[0];
+        const t = all.filter((x) => ALL_KINDS.some((k) => jobOf(x, k) === 'queued')).sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0) || a.order - b.order)[0];
         if (!t) break;
-        const kind = KINDS.find((k) => jobOf(t, k) === 'queued');
+        const kind = ALL_KINDS.find((k) => jobOf(t, k) === 'queued');
         const c = await db.get('courses', t.courseId);
         const siblings = all.filter((x) => x.courseId === t.courseId);
         this.id = t.id; this.kind = kind; this.pct = 0;
@@ -163,17 +165,24 @@ const gen = {
         t.jobs[kind] = 'running'; await db.put('topics', t); paint();
         const prog = (p) => { this.pct = p; paint(); };
         try {
-          const out = kind === 'lesson' ? await generateLesson(c, t, siblings, prog, jobId) : kind === 'micros' ? await generateMicros(c, t, siblings, prog, jobId) : await generateQuestions(c, t, siblings, prog, jobId);
+          const run = { lesson: generateLesson, micros: generateMicros, questions: generateQuestions, faq: generateFaq, sheet: generateSheet, likely: (...a) => generateQuestions(...a, true) }[kind];
+          const out = await run(c, t, siblings, prog, jobId);
           const cur = await db.get('topics', t.id);
           if (!cur) continue; // excluído durante a geração
           const now = Date.now();
           if (kind === 'lesson') Object.assign(cur, { lesson: out, readAt: null });
+          if (kind === 'faq') cur.faq = out;
+          if (kind === 'sheet') cur.sheet = out;
+          if (kind === 'likely') {
+            await db.delMany('questions', (await db.by('questions', 'topicId', t.id)).filter((q) => q.likely).map((q) => q.id));
+            await db.putMany('questions', out.map((q) => ({ id: uid(), courseId: t.courseId, topicId: t.id, likely: true, ...q })));
+          }
           if (kind === 'micros') {
             await db.delMany('micros', (await db.by('micros', 'topicId', t.id)).map((m) => m.id));
             await db.putMany('micros', out.map((m, i) => ({ id: uid(), courseId: t.courseId, topicId: t.id, order: i, ...m, ...newState(), due: now })));
           }
           if (kind === 'questions') {
-            await db.delMany('questions', (await db.by('questions', 'topicId', t.id)).map((q) => q.id));
+            await db.delMany('questions', (await db.by('questions', 'topicId', t.id)).filter((q) => !q.likely).map((q) => q.id));
             await db.putMany('questions', out.map((q) => ({ id: uid(), courseId: t.courseId, topicId: t.id, ...q })));
           }
           delete cur.jobs[kind]; if (cur.jobIds) delete cur.jobIds[kind];
@@ -190,7 +199,7 @@ const gen = {
     } finally {
       this.running = false; this.id = null; this.kind = null;
       lock?.release?.();
-      if (['fontes', 'aula', 'hoje', 'mapa', ''].includes(view)) route();
+      if (['fontes', 'aula', 'hoje', 'mapa', 'guia', ''].includes(view)) route();
     }
   },
 };
@@ -208,7 +217,7 @@ async function resume() {
   let again = false;
   for (const t of all) {
     let changed = false;
-    for (const k of KINDS) {
+    for (const k of ALL_KINDS) {
       const j = jobOf(t, k);
       if (j?.error && /conexão/i.test(j.error) && (j.tries || 0) < 3) { t.jobs[k] = 'queued'; changed = true; }
       if (j === 'queued') again = true;
@@ -355,6 +364,7 @@ async function viewFontes() {
     </div>
     ${missing.length > 1 ? `<button class="btn wide ghost" data-act="bulk">Gerar com IA os ${missing.length} módulos vazios</button>` : ''}
     ${topics.map((t) => sourceCard(t, count(ms, t.id), count(qs, t.id))).join('')}
+    <a class="card guidecard" href="#/guia"><b>Guia de estudos do curso</b><p class="muted small">Todos os resumos de 1 página juntos, para revisar ou imprimir.</p></a>
     <p class="center"><a class="link" href="#/notas">Minhas anotações</a> · <a class="link" href="#/curso">Editar curso</a> · <a class="link" href="#/ajustes">Ajustes</a></p>`, {
     bulk: () => gen.add(missing.map((t) => t.id), ['micros', 'questions', 'lesson']),
   });
@@ -439,6 +449,12 @@ async function viewAula(id) {
       ${row('questions', qs.length, qs.length ? `${qs.length} questões para os simulados` : 'questões no estilo da prova', `<a class="btn small" href="#/simulados">Simulado</a>`)}
       ${KINDS.some((k) => !jobOf(t, k) && !(k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length)) ? '<button class="btn wide" data-act="genmissing">Gerar o que falta</button>' : ''}
     </div>
+    <h2>Revisão rápida</h2>
+    <div class="card parts">
+      ${row('faq', !!t.faq?.length, t.faq?.length ? `${t.faq.length} dúvidas respondidas` : 'o que mais confunde e a prova explora', `<a class="btn small primary" href="#/duvidas/${esc(id)}">Ver</a>`)}
+      ${row('sheet', !!t.sheet, t.sheet ? 'pronto para revisar ou imprimir' : 'o módulo inteiro numa página', `<a class="btn small primary" href="#/resumo/${esc(id)}">Abrir</a>`)}
+      ${row('likely', qs.some((q) => q.likely), qs.some((q) => q.likely) ? `${qs.filter((q) => q.likely).length} questões, entram nos simulados` : 'o que tem mais chance de cair', `<a class="btn small" href="#/simulados">Simulado</a>`)}
+    </div>
     <div class="row">${ms.length ? `<a class="btn" href="#/micro/${esc(id)}">Revisar os ${ms.length} objetivos</a>` : ''}${qs.length >= 3 ? '<button class="btn" data-act="challenge">Desafio do módulo</button>' : ''}</div>
     <div class="card form">
       <label>Peso na prova (%)<input id="t-w" type="number" inputmode="decimal" min="0" max="100" step="0.5" value="${weightOf(t)}" data-input="weight"></label>
@@ -464,8 +480,8 @@ async function viewAula(id) {
     challenge: () => startChallenge(id),
     gen: async (el) => {
       const k = el.dataset.k;
-      const has = k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length;
-      if (has && !confirm(k === 'micros' ? 'Gerar de novo substitui as micro-aulas deste tópico (e o histórico de revisão delas). Continuar?' : `Gerar de novo substitui ${k === 'lesson' ? 'a aula' : 'as questões'} deste tópico. Continuar?`)) return;
+      const has = { lesson: t.lesson, micros: ms.length, questions: qs.filter((q) => !q.likely).length, faq: t.faq?.length, sheet: t.sheet, likely: qs.some((q) => q.likely) }[k];
+      if (has && !confirm(k === 'micros' ? 'Gerar de novo substitui os objetivos deste módulo (e o histórico de revisão deles). Continuar?' : `Gerar de novo substitui: ${KIND_LABEL[k].toLowerCase()} deste módulo. Continuar?`)) return;
       await saveSrc(); gen.add([id], [k]);
     },
     genmissing: async () => { await saveSrc(); gen.add([id], KINDS.filter((k) => !(k === 'lesson' ? t.lesson : k === 'micros' ? ms.length : qs.length))); },
@@ -903,20 +919,34 @@ async function viewSimulados() {
         <label>Cronômetro<select id="s-time"><option value="1">${course.secs} s por questão</option><option value="0">Sem cronômetro</option></select></label>
       </div>
       <details class="sub"><summary>Tópicos (${withQ.length})</summary>${withQ.map((t) => `<label class="check"><input type="checkbox" class="s-top" value="${esc(t.id)}" checked> ${esc(t.title)}</label>`).join('')}</details>
+      <label>Distribuição<select id="s-dist"><option value="eq">Equilibrada entre os módulos</option><option value="w">Como a prova (pelos pesos)</option></select></label>
       ${wrongIds.size ? `<label class="check"><input type="checkbox" id="s-wrong"> Só as que errei da última vez (${wrongIds.size})</label>` : ''}
+      ${qs.some((q) => q.likely) ? `<label class="check"><input type="checkbox" id="s-likely"> Só as mais prováveis de cair (${qs.filter((q) => q.likely).length})</label>` : ''}
       <button class="btn primary wide" data-act="start">Começar simulado</button>
     </div>` : '<div class="card"><p>Os simulados usam as questões de cada módulo. Adicione uma fonte para gerar as questões.</p><a class="btn primary" href="#/fontes">Ir para Fontes</a></div>'}
     ${attempts.length ? `<h2>Histórico</h2><ul class="list">${attempts.slice(0, 20).map((a) => `<li><a class="trow" href="#/resultado/${esc(a.id)}"><span class="tt"><b>${a.challenge ? 'Desafio · ' : ''}${Math.round(100 * a.right / a.total)}% · ${a.right}/${a.total}</b><span class="st">${new Date(a.ts).toLocaleDateString('pt-BR')} · ${Math.round(a.secs / 60)} min</span></span><span class="chev">›</span></a></li>`).join('')}</ul>` : ''}`, {
     start: () => {
       const chosen = new Set([...document.querySelectorAll('.s-top:checked')].map((x) => x.value));
       const onlyWrong = $('s-wrong')?.checked;
-      const pool = qs.filter((q) => chosen.has(q.topicId) && (!onlyWrong || wrongIds.has(q.id)));
-      if (!pool.length) return toast(onlyWrong ? 'Nenhuma questão errada nesses tópicos.' : 'Escolha pelo menos um tópico.');
+      const onlyLikely = $('s-likely')?.checked;
+      const pool = qs.filter((q) => chosen.has(q.topicId) && (!onlyWrong || wrongIds.has(q.id)) && (!onlyLikely || q.likely));
+      if (!pool.length) return toast(onlyWrong || onlyLikely ? 'Nenhuma questão com esse filtro nos módulos escolhidos.' : 'Escolha pelo menos um módulo.');
       const n = Math.min(+$('s-n').value, pool.length);
-      // Sorteio equilibrado entre tópicos.
       const byT = {}; for (const q of shuffle(pool)) (byT[q.topicId] ||= []).push(q);
       const pick = []; const keys = Object.keys(byT);
-      for (let k = 0; pick.length < n; k++) { const l = byT[keys[k % keys.length]]; if (l.length) pick.push(l.pop()); if (keys.every((x) => !byT[x].length)) break; }
+      if ($('s-dist').value === 'w') {
+        // Como a prova: cada questão vem de um módulo sorteado pelo peso.
+        const wt = Object.fromEntries(topics.map((t) => [t.id, weightOf(t)]));
+        while (pick.length < n) {
+          const live = keys.filter((k) => byT[k].length); if (!live.length) break;
+          let r = Math.random() * live.reduce((a, k) => a + wt[k], 0);
+          const k = live.find((x) => (r -= wt[x]) <= 0) || live[live.length - 1];
+          pick.push(byT[k].pop());
+        }
+      } else {
+        // Equilibrada entre os módulos.
+        for (let k = 0; pick.length < n; k++) { const l = byT[keys[k % keys.length]]; if (l.length) pick.push(l.pop()); if (keys.every((x) => !byT[x].length)) break; }
+      }
       sim = { qs: shuffle(pick).map(shuffleQ), answers: {}, i: 0, start: Date.now(), timed: $('s-time').value === '1', limit: n * course.secs };
       go('#/sim');
     },
@@ -990,6 +1020,55 @@ async function viewResult(id) {
       ${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : j === pick ? 'wrong' : ''}"><b>${LETTERS[j]}</b><span>${inline(o)}</span></div>`).join('')}
       <div class="expl">${inline(q.explanation)}</div>${explainBox('q', q)}</details>`).join('')}`, {
     back: () => go('#/simulados'),
+  });
+}
+
+// ---------- REVISÃO RÁPIDA: dúvidas comuns, resumo de 1 página e guia de estudos ----------
+function sheetHtml(sh) {
+  return `${sh.summary ? `<p class="lead">${inline(sh.summary)}</p>` : ''}
+    <div class="sgrid">${(sh.sections || []).map((x) => `<div class="sbox"><b>${esc(x.heading)}</b><ul>${(x.bullets || []).map((b) => `<li>${inline(b)}</li>`).join('')}</ul></div>`).join('')}</div>
+    ${sh.formulas?.length ? `<div class="sbox"><b>Fórmulas</b>${sh.formulas.map((f) => `<div class="fml">${inline('\\(' + f.latex + '\\)')}<span class="muted small">${inline(f.meaning)}</span></div>`).join('')}</div>` : ''}
+    ${sh.traps?.length ? `<div class="sbox traps"><b>Pegadinhas</b><ul>${sh.traps.map((x) => `<li>${inline(x)}</li>`).join('')}</ul></div>` : ''}
+    ${sh.example ? `<div class="sbox"><b>Exemplo</b><p>${inline(sh.example)}</p></div>` : ''}`;
+}
+async function viewDuvidas(id) {
+  setTab('mapa');
+  const t = await db.get('topics', id);
+  if (!t?.faq?.length) return go('#/aula/' + id);
+  render(`<button class="back noprint" data-act="back">‹ ${esc(t.title)}</button>
+    <p class="kicker">Dúvidas mais comuns</p><h1>${esc(t.title)}</h1>
+    ${t.faq.map((f, i) => `<details class="card faq" ${i < 2 ? 'open' : ''}><summary>${inline(f.q)}</summary><p>${inline(f.a)}</p></details>`).join('')}`, {
+    back: () => go('#/aula/' + id),
+  });
+}
+async function viewResumo(id) {
+  setTab('mapa');
+  const t = await db.get('topics', id);
+  if (!t?.sheet) return go('#/aula/' + id);
+  render(`<div class="row between noprint"><button class="back" data-act="back">‹ ${esc(t.title)}</button><button class="btn small" data-act="print">Imprimir / PDF</button></div>
+    <article class="sheet"><p class="kicker">${esc(course.name)} · resumo de 1 página</p><h1>${esc(t.title)}</h1>${sheetHtml(t.sheet)}</article>`, {
+    back: () => go('#/aula/' + id),
+    print: () => print(),
+  });
+}
+async function viewGuia() {
+  setTab('fontes');
+  const missing = topics.filter((t) => !t.sheet && !jobOf(t, 'sheet'));
+  const pending = topics.filter((t) => ['queued', 'running'].includes(jobOf(t, 'sheet')));
+  render(`<div class="row between noprint"><button class="back" data-act="back">‹ Fontes</button>${topics.some((t) => t.sheet) ? '<button class="btn small" data-act="print">Imprimir / PDF</button>' : ''}</div>
+    <article class="sheet guide">
+      <p class="kicker">Guia de estudos · ${new Date().toLocaleDateString('pt-BR')}</p>
+      <h1>${esc(course.name)}</h1>
+      <p class="muted noprint">Junta o resumo de 1 página de cada módulo, na ordem do curso, com o peso na prova.${pending.length ? ` ${pending.length} resumo(s) sendo gerado(s)…` : ''}</p>
+      ${missing.length ? `<button class="btn primary wide noprint" data-act="genmiss">Gerar os ${missing.length} resumo(s) que faltam</button>` : ''}
+      <ol class="toc">${topics.map((t) => `<li>${esc(t.title)} <span class="muted">· peso ${fmtW(weightOf(t))}%</span></li>`).join('')}</ol>
+      ${topics.map((t, i) => `<section class="gmod"><h2>${i + 1}. ${esc(t.title)} <span class="muted small">peso ${fmtW(weightOf(t))}%</span></h2>
+        ${t.sheet ? sheetHtml(t.sheet) : t.lesson?.key_points?.length ? `<ul>${t.lesson.key_points.map((k) => `<li>${inline(k)}</li>`).join('')}</ul><p class="muted small">(pontos-chave da aula; o resumo de 1 página ainda não foi gerado)</p>` : '<p class="muted">Resumo ainda não gerado.</p>'}
+      </section>`).join('')}
+    </article>`, {
+    back: () => go('#/fontes'),
+    print: () => print(),
+    genmiss: () => gen.add(missing.map((t) => t.id), ['sheet']),
   });
 }
 
@@ -1175,6 +1254,9 @@ async function route() {
     if (name === 'mapa') return await viewMapa();
     if (name === 'sessao') return await viewSessao();
     if (name === 'aula') return await viewAula(arg);
+    if (name === 'duvidas') return await viewDuvidas(arg);
+    if (name === 'resumo') return await viewResumo(arg);
+    if (name === 'guia') return await viewGuia();
     if (name === 'ler') return await viewLer(arg);
     if (name === 'notas') return await viewNotas();
     if (name === 'simulados') return await viewSimulados();
@@ -1195,7 +1277,7 @@ window.addEventListener('hashchange', route);
   for (const t of await db.all('topics')) {
     let ch = false;
     if (t.gen) { if (['queued', 'running'].includes(t.gen.state)) t.jobs = { lesson: 'queued', micros: 'queued', questions: 'queued' }; delete t.gen; ch = true; }
-    for (const k of ['lesson', 'micros', 'questions']) if (t.jobs?.[k] === 'running') { t.jobs[k] = 'queued'; ch = true; }
+    for (const k of ALL_KINDS) if (t.jobs?.[k] === 'running') { t.jobs[k] = 'queued'; ch = true; }
     if (ch) await db.put('topics', t);
   }
   navigator.storage?.persist?.();
@@ -1203,7 +1285,7 @@ window.addEventListener('hashchange', route);
   onRemoteData(async () => {
     for (const t of await db.all('topics')) {
       let ch = false;
-      for (const k of ['lesson', 'micros', 'questions']) if (t.jobs?.[k] === 'running' && !(gen.id === t.id && gen.kind === k)) { t.jobs[k] = 'queued'; ch = true; }
+      for (const k of ALL_KINDS) if (t.jobs?.[k] === 'running' && !(gen.id === t.id && gen.kind === k)) { t.jobs[k] = 'queued'; ch = true; }
       if (ch) await db.put('topics', t);
     }
     await route();

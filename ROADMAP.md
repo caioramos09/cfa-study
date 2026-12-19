@@ -24,6 +24,16 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 3.3: revisão rápida e guia de estudos (19/12/2026) 🟢
+Etapa 2 das ferramentas (/doubtkiller, /onepage, /cheatsheet, /studyguide, /questionpredictor).
+- Página do módulo → **Revisão rápida**, cada item gerado sob demanda pela fila (servidor quando conectado):
+  - **Dúvidas mais comuns** (6-10 perguntas como o aluno faria, com resposta);
+  - **Resumo de 1 página** (blocos, fórmulas, pegadinhas, exemplo), com **Imprimir / PDF**;
+  - **Questões mais prováveis** (8-10, com o motivo de cada uma); somam-se às questões do módulo (gerar as questões normais de novo não apaga as prováveis, e vice-versa).
+- **Guia de estudos do curso** (Fontes → Guia): todos os resumos na ordem do curso, com o peso de cada módulo, um módulo por página na impressão; botão para gerar os resumos que faltam.
+- **Simulado**: distribuição "como a prova (pelos pesos)" e filtro "só as mais prováveis".
+- Verificado: `tests/e2e.js` (53 checagens, zero erros). Não validado com a IA real.
+
 ### 3.2: "Explicar de outro jeito" (19/12/2026) 🟢
 Etapa 1 das ferramentas inspiradas em comandos de estudo (/eli5, /analogy, /firstprinciples, /expert, /storymode).
 - Em toda questão respondida na sessão, na correção do simulado e em toda revisão de objetivo (depois de mostrar a resposta): botões **Simples · Com analogia · Do zero · Nível prova · Em história**.
