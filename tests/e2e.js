@@ -26,7 +26,7 @@ const lesson = {
   key_points: ['PV cai quando a taxa sobe.'], common_mistakes: ['Usar a taxa anual em períodos mensais.'],
 };
 const drill = (n) => ({
-  micros: [0, 1, 2].map((i) => ({ title: `Ideia ${i}`, points: ['PV = FV/(1+r)^N', 'Taxa maior, PV menor'], question: `Pergunta ${i}: o que acontece com o PV quando a taxa sobe?`, answer: 'Cai.' })),
+  micros: [0, 1, 2].map((i) => ({ title: `Ideia ${i}`, points: ['PV = FV/(1+r)^N', 'Taxa maior, PV menor'], question: `Pergunta ${i}: o que acontece com o PV quando a taxa sobe?`, answer: 'Cai.', dated: i === 0 })),
   questions: [0, 1, 2, 3, 4, 5].map((i) => ({ stem: `Q${i}: PV de 110 em 1 ano a 10% é mais próximo de:`, options: ['90,9', '100', '121', '99', '110'].slice(0, n), correct: 1, explanation: '110/1,1 = 100.', difficulty: 'easy' })),
 });
 let failNext = 0;
@@ -34,6 +34,9 @@ function answerFor(body) {
   const sc = body.output_config.format.schema;
   if (sc.properties.ok) return { ok: true };
   if (sc.properties.topics) return { topics: ['Gramática', 'Lógica', 'Retórica'] };
+  if (sc.properties.changed) return sc.properties.stem
+    ? { changed: true, note: 'A resposta certa estava trocada.', stem: 'Q corrigida', options: ['1', '2', '3', '4'], correct: 2, explanation: 'Agora sim.', source: '', dated: false }
+    : { changed: true, note: 'A alíquota mudou; ajustei com o ano de referência.', title: 'Ideia corrigida', points: ['Regra vigente em 2025'], question: 'Pergunta corrigida?', answer: 'Resposta corrigida.', source: '', dated: true };
   if (sc.properties.faq) return { faq: [{ q: 'Quando uso PV e quando uso FV?', a: 'PV traz o valor para hoje; FV leva para o futuro.' }, { q: 'Taxa maior aumenta ou diminui o PV?', a: 'Diminui: \\(PV = FV/(1+r)\\).' }] };
   if (sc.properties.formulas) return { summary: 'Valor do dinheiro no tempo em uma página.', sections: [{ heading: 'Base', bullets: ['PV cai quando a taxa sobe', 'Prazo maior, PV menor'] }], formulas: [{ latex: 'PV = \\frac{FV}{(1+r)^N}', meaning: 'r taxa por período; N períodos' }], traps: ['Misturar taxa anual com período mensal'], example: '110 em 1 ano a 10%: PV = 100.' };
   if (sc.properties.sections) return lesson;
@@ -167,7 +170,7 @@ function sse(text) {
   await page.click('[data-act=start]');
   await page.waitForSelector('.sessbar');
   check(!(await page.isVisible('#tabs')), 'sessão esconde as abas e mostra a barra "Sessão · itens · pausar"');
-  let nQ = 0, nRev = 0, sawConf = false, sawSrc = false, paused = false, exOk = false, exCache = false, exRev = false;
+  let nQ = 0, nRev = 0, sawConf = false, sawSrc = false, paused = false, exOk = false, exCache = false, exRev = false, repInQ = false;
   for (let i = 0; i < 25; i++) {
     await page.waitForSelector('[data-act=got], [data-act=confirm], [data-act=show], .end');
     if (await page.$('.end')) break;
@@ -199,6 +202,7 @@ function sse(text) {
         const n1 = bodies.length;
         await page.click('.exb[data-m=analogia]'); await page.waitForFunction(() => document.querySelector('.exbox b')?.textContent === 'Com analogia');
         exCache = bodies.length === n1 && !!(await page.$('.exb.has[data-m=analogia]'));
+        repInQ = !!(await page.$('.report [data-act=rep]'));
         await page.screenshot({ path: path.join(OUT, 'v3-3b-explicar.png'), fullPage: true });
       }
       nQ++;
@@ -217,6 +221,7 @@ function sse(text) {
   check(exOk, '"Explicar de outro jeito": explicação curta, com fórmula, pelo Sonnet, considerando a alternativa errada');
   check(exCache, 'explicação já gerada fica guardada (tocar de novo não chama a IA)');
   check(exRev, 'revisão de objetivo também oferece os 5 jeitos de explicar');
+  check(repInQ, 'questão respondida tem "Reportar erro"');
   check(endTxt.includes('Sessão concluída') && endTxt.includes('4 revisões') && endTxt.includes('2/3 questões certas') && endTxt.includes('1 erro(s) com "certeza"'), 'fim da sessão: revisões (com "não lembrei" repetido), acertos e erros com certeza');
   check((await page.textContent('.card.badge.new')).includes('Primeiro passo'), 'conquista nova aparece no fim da sessão');
   await page.screenshot({ path: path.join(OUT, 'v3-4-fim.png'), fullPage: true });
@@ -279,6 +284,7 @@ function sse(text) {
   await waitTitle('Fontes');
   await page.click('.card.src');
   await page.waitForSelector('[data-act=gen][data-k=faq]');
+  const tidCfp = page.url().split('/').pop();
   await page.click('[data-act=gen][data-k=faq]');
   await page.waitForSelector('a[href^="#/duvidas/"]', { timeout: 20000 });
   await page.click('[data-act=gen][data-k=sheet]');
@@ -311,6 +317,23 @@ function sse(text) {
   await waitTitle('CFP (Planejar)');
   check((await page.$$('.gmod')).length === 6 && (await page.$$('.gmod:first-of-type .sbox')).length === 4 && (await page.textContent('[data-act=genmiss]')).includes('5 resumo'), 'guia de estudos do curso: resumos por módulo e botão para gerar os que faltam');
   await page.screenshot({ path: path.join(OUT, 'v3-10-guia.png'), fullPage: true });
+  // ---- 7c. Reportar erro: a IA corrige o item mantendo o histórico; ou remove ----
+  await page.goto('http://localhost:8765/#/micro/' + tidCfp);
+  await page.waitForSelector('.card.micro');
+  check((await page.$$('.card.micro .warnchip')).length === 1, 'objetivo com regra que muda com o tempo mostra o aviso "confira a vigente"');
+  await page.click('.card.micro >> nth=0 >> [data-act=rep]');
+  await page.fill('.repform textarea', 'A alíquota citada mudou em 2025.');
+  const nb = bodies.length;
+  await page.click('[data-act=repfix]');
+  await page.waitForSelector('.report .exbox');
+  const fixReq = bodies.slice(nb).find((b) => b.body.output_config.format.schema.properties.changed);
+  const fixedM = await idb(async (all, tid) => (await all('micros')).filter((m) => m.topicId === tid).find((m) => m.fixedAt), tidCfp);
+  check((await page.textContent('.report .exbox')).includes('Corrigido') && fixReq?.body.messages[0].content.includes('A alíquota citada mudou') && fixedM?.title === 'Ideia corrigida' && fixedM.reps > 0 && fixedM.dated === true, 'reportar erro: a IA corrige o item e mantém o histórico de revisão');
+  await page.screenshot({ path: path.join(OUT, 'v3-11-reportar.png'), fullPage: true });
+  await page.click('.card.micro >> nth=1 >> [data-act=rep]');
+  await page.click('.card.micro >> nth=1 >> [data-act=repdel]');
+  await page.waitForFunction(() => document.querySelectorAll('.card.micro').length === 2);
+  check((await idb(async (all, tid) => (await all('micros')).filter((m) => m.topicId === tid).length, tidCfp)) === 2, 'reportar erro: remover tira o item das revisões');
   await page.click('#tabs a[data-tab=hoje]');
   await page.waitForSelector('.inpick');
 
@@ -344,7 +367,7 @@ function sse(text) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'estudos2-backup.json'); await dl.saveAs(bk);
   const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
-  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 3 && bj.attempts.length === 2, 'backup exporta cursos, objetivos, simulado e desafio');
+  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 2 && bj.attempts.length === 2, 'backup exporta cursos, objetivos, simulado e desafio');
   await page.setInputFiles('input[data-change=import]', bk);
   await page.waitForSelector('.card.src');
   check((await idb(async (all) => (await all('courses')).length)) === 3, 'backup importado de volta');

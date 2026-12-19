@@ -1,6 +1,6 @@
 // Estudos: cursos → tópicos. Cada tópico tem aula completa, micro-aulas (para lembrar) e questões (para os simulados).
 import { db, uid, settings } from './store.js';
-import { generateLesson, generateMicros, generateQuestions, generateFaq, generateSheet, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem } from './ai.js';
+import { generateLesson, generateMicros, generateQuestions, generateFaq, generateSheet, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem, fixItem } from './ai.js';
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
@@ -80,7 +80,56 @@ function explainBox(kind, item, pick) {
     <div class="exout"></div>
   </div>`;
 }
+// "Reportar erro": o aluno descreve o problema; a IA corrige o item ali mesmo (mantém o histórico de revisão) ou explica por que já estava certo.
+const datedChip = (x) => (x.dated ? '<span class="srcchip warnchip">⚠ regra que muda com o tempo: confira a vigente</span>' : '');
+function reportBox(kind, item) {
+  return `<div class="report" data-kind="${kind}" data-id="${esc(item.id)}"><button class="replink" data-act="rep">⚑ Reportar erro</button><div class="repout"></div></div>`;
+}
+function fixedHtml(kind, x) {
+  return kind === 'q'
+    ? `<p><b>${inline(x.stem)}</b></p><ul>${x.options.map((o, j) => `<li>${j === x.correct ? '<b>✓ ' : ''}${inline(o)}${j === x.correct ? '</b>' : ''}</li>`).join('')}</ul><div class="expl">${inline(x.explanation)}</div>`
+    : `<p><b>${inline(x.question)}</b></p><p>${inline(x.answer)}</p><ul>${(x.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul>`;
+}
 const GLOBAL = {
+  rep: (el) => {
+    const box = el.closest('.report'); const out = box.querySelector('.repout');
+    if (out.querySelector('textarea')) { out.innerHTML = ''; return; }
+    out.innerHTML = `<div class="card repform"><label>O que está errado?<textarea rows="3" placeholder="Ex.: a alíquota mudou; a resposta certa é a C; a pergunta está ambígua…"></textarea></label>
+      <div class="row"><button class="btn small primary" data-act="repfix">Corrigir com a IA</button><button class="btn small ghost danger" data-act="repdel">Remover este item</button></div></div>`;
+    out.querySelector('textarea').focus();
+  },
+  repfix: async (el) => {
+    const box = el.closest('.report'); const out = box.querySelector('.repout');
+    const complaint = out.querySelector('textarea').value.trim();
+    if (complaint.length < 4) return toast('Diga em poucas palavras o que está errado.');
+    if (!canGen()) return toast('Conecte o servidor ou coloque a chave da API nos ajustes.');
+    const kind = box.dataset.kind, store = kind === 'q' ? 'questions' : 'micros';
+    const item = await db.get(store, box.dataset.id);
+    if (!item) return toast('Este item não existe mais.');
+    out.innerHTML = '<p class="muted small">Conferindo e corrigindo…</p>';
+    try {
+      const c = await db.get('courses', item.courseId), t = await db.get('topics', item.topicId);
+      const r = await fixItem(c, t, kind, item, complaint);
+      const cur = await db.get(store, item.id);
+      if (r.changed && cur) {
+        const keep = kind === 'q' ? { stem: r.stem, options: r.options, correct: r.correct, explanation: r.explanation } : { title: r.title, points: r.points, question: r.question, answer: r.answer };
+        Object.assign(cur, keep, { source: r.source || cur.source || '', dated: !!r.dated, explain: {}, fixedAt: Date.now(), report: complaint });
+        await db.put(store, cur);
+      }
+      if (out.isConnected) out.innerHTML = `<div class="card exbox"><b>${r.changed ? 'Corrigido ✓' : 'O item estava certo'}</b><p>${inline(r.note)}</p>${r.changed ? `<div class="fixed">${fixedHtml(kind, cur || r)}</div><p class="muted small">A versão corrigida já vale nas próximas revisões e simulados.</p>` : ''}</div>`;
+    } catch (e) {
+      if (out.isConnected) out.innerHTML = `<p class="st bad small">${esc(e.message)}</p>`;
+    }
+  },
+  repdel: async (el) => {
+    const box = el.closest('.report');
+    if (!confirm('Remover este item? Ele sai das revisões e dos simulados.')) return;
+    const store = box.dataset.kind === 'q' ? 'questions' : 'micros';
+    await db.del(store, box.dataset.id);
+    box.closest('.card.micro')?.remove();
+    box.querySelector('.repout').innerHTML = '<p class="muted small">Removido. Ele não aparece mais.</p>';
+    box.querySelector('.replink')?.remove();
+  },
   explain: async (el) => {
     const box = el.closest('.explain'); const out = box.querySelector('.exout');
     const kind = box.dataset.kind, id = box.dataset.id, mode = el.dataset.m;
@@ -567,7 +616,7 @@ async function viewMicro(topicId) {
     <p class="kicker">Objetivos</p>
     <h1>${esc(t?.title || '')}</h1>
     ${ms.length ? `<button class="btn primary wide" data-act="start">Testar minha memória (${ms.length})</button>` : '<p class="muted">Sem objetivos ainda.</p>'}
-    <div class="micros">${ms.map((m) => `<div class="card micro"><div class="row between"><b>${esc(m.title)}</b><span class="tile t-${tileOf(m, now)}"></span></div><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul>${m.source ? `<span class="srcchip">fonte: ${esc(m.source)}</span>` : ''}</div>`).join('')}</div>`, {
+    <div class="micros">${ms.map((m) => `<div class="card micro"><div class="row between"><b>${esc(m.title)}</b><span class="tile t-${tileOf(m, now)}"></span></div><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul>${m.source ? `<span class="srcchip">fonte: ${esc(m.source)}</span>` : ''}${datedChip(m)}${reportBox('m', m)}</div>`).join('')}</div>`, {
     back: () => history.length > 1 ? history.back() : go('#/mapa'),
     start: () => review(shuffle(ms)),
   });
@@ -610,7 +659,7 @@ function review(deck) {
       <div class="card flash playcard" style="--mc:${colorOf(tIdx[m.topicId] ?? 0)}">
         <p class="kicker">${esc(tName[m.topicId] || '')}</p>
         <p class="q">${inline(m.question)}</p>
-        ${shown ? `<div class="ans"><p><b>${inline(m.answer)}</b></p><div class="mini"><span class="tag">Micro-aula · ${esc(m.title)}</span><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div></div>${explainBox('m', m)}`
+        ${shown ? `<div class="ans"><p><b>${inline(m.answer)}</b></p><div class="mini"><span class="tag">Micro-aula · ${esc(m.title)}</span><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div>${datedChip(m)}</div>${explainBox('m', m)}${reportBox('m', m)}`
         : '<p class="muted">Tente lembrar a resposta antes de ver.</p>'}
       </div>
       ${shown ? `<div class="grades">
@@ -770,7 +819,7 @@ async function viewSessao() {
   const tName = Object.fromEntries(topics.map((t) => [t.id, t.title]));
   const tSrc = Object.fromEntries(topics.map((t) => [t.id, t.sourceName]));
   const tIdx = Object.fromEntries(topics.map((t, i) => [t.id, i]));
-  const srcChip = (x) => `<span class="srcchip">fonte: ${esc(x.source || tSrc[x.topicId] || 'conhecimento geral (IA)')}</span>`;
+  const srcChip = (x) => `<span class="srcchip">fonte: ${esc(x.source || tSrc[x.topicId] || 'conhecimento geral (IA)')}</span>${datedChip(x)}`;
   let ui = {};
   const next = () => { s.i++; ui = {}; saveSession(); draw(); };
   async function draw() {
@@ -791,7 +840,7 @@ async function viewSessao() {
         ${it.perm.map((j, k) => `<button class="opt ${ui.done ? (j === x.correct ? 'right' : j === ui.pick ? 'wrong' : '') : ui.pick === j ? 'sel' : ''}" data-act="pick" data-j="${j}" ${ui.done ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${inline(x.options[j])}</span></button>`).join('')}
         ${srcChip(x)}
         ${ui.done ? `<div class="card fb ${ok ? 'okb' : 'badb'}"><b>${ok ? 'Certo' : 'Errado'}${!ok && ui.conf === 2 ? ' · você tinha certeza' : ''}</b>${!ok && ui.conf === 2 ? '<p class="small">Erro com certeza é o mais perigoso na prova: vale anotar este ponto.</p>' : ''}<div class="expl">${inline(x.explanation)}</div></div>
-          ${explainBox('q', x, ok ? null : ui.pick)}
+          ${explainBox('q', x, ok ? null : ui.pick)}${reportBox('q', x)}
           <button class="btn primary wide" data-act="next">Continuar</button>`
         : `<button class="btn primary wide" data-act="confirm" ${ui.pick == null ? 'disabled' : ''}>Confirmar</button>`}
         ${foot}`, {
@@ -836,7 +885,7 @@ async function viewSessao() {
         <p class="q">${inline(x.question)}</p>
         ${ui.shown ? `<div class="ans"><p><b>${inline(x.answer)}</b></p><div class="mini"><span class="tag">${esc(x.title)}</span><ul>${(x.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div>${srcChip(x)}</div>` : '<p class="muted">Tente lembrar a resposta antes de ver.</p>'}
       </div>
-      ${ui.shown ? explainBox('m', x) : ''}
+      ${ui.shown ? explainBox('m', x) + reportBox('m', x) : ''}
       ${ui.shown ? `<div class="grades"><button class="g g1" data-act="grade" data-g="1">Não lembrei</button><button class="g g2" data-act="grade" data-g="2">Com esforço</button><button class="g g3" data-act="grade" data-g="3">Lembrei</button></div>`
       : '<button class="btn primary wide" data-act="show">Mostrar resposta</button>'}
       ${s.st.combo >= 3 ? `<p class="combo center">combo ${s.st.combo}</p>` : ''}${foot}`, {
@@ -1018,7 +1067,7 @@ async function viewResult(id) {
     ${a.items.map(({ q, pick }, k) => `<details class="card corr"><summary>${pick === q.correct ? '<span class="okc">✓</span>' : '<span class="badc">✗</span>'} ${k + 1}. ${esc(q.stem.replace(/\\\(|\\\)/g, '').slice(0, 90))}${q.stem.length > 90 ? '…' : ''}</summary>
       <p class="stem">${inline(q.stem)}</p>
       ${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : j === pick ? 'wrong' : ''}"><b>${LETTERS[j]}</b><span>${inline(o)}</span></div>`).join('')}
-      <div class="expl">${inline(q.explanation)}</div>${explainBox('q', q)}</details>`).join('')}`, {
+      <div class="expl">${inline(q.explanation)}</div>${datedChip(q)}${explainBox('q', q)}${reportBox('q', q)}</details>`).join('')}`, {
     back: () => go('#/simulados'),
   });
 }

@@ -24,6 +24,12 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 3.4: "Reportar erro" e regras que mudam com o tempo (19/12/2026) 🟢
+Decisão: o conteúdo é gerado pela IA (sem depender de uploads); o risco maior são números e regras que mudam (sobretudo legislação brasileira no CFP).
+- Toda geração escreve o ano de referência ("vigente em 2025") nesses pontos e não afirma número incerto; objetivos e questões vêm marcados (`dated`) e mostram **"⚠ regra que muda com o tempo: confira a vigente"**.
+- **⚑ Reportar erro** em objetivos (lista do módulo, revisão) e questões (sessão, correção do simulado): o aluno diz o que está errado; a IA (modelo principal) confere e **corrige o item ali mesmo**, mantendo o histórico de revisão, ou explica por que já estava certo. Também dá para **remover** o item.
+- Verificado: `tests/e2e.js` (57 checagens, zero erros). Não validado com a IA real.
+
 ### 3.3: revisão rápida e guia de estudos (19/12/2026) 🟢
 Etapa 2 das ferramentas (/doubtkiller, /onepage, /cheatsheet, /studyguide, /questionpredictor).
 - Página do módulo → **Revisão rápida**, cada item gerado sob demanda pela fila (servidor quando conectado):

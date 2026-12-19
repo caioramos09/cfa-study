@@ -64,6 +64,7 @@ async function call({ system, user, schema, maxTokens = 24000, effort = 'medium'
   }
 }
 
+const DATED_RULE = 'true when the item depends on figures or rules that change over time (rates, brackets, limits, thresholds, recent regulation); false otherwise.';
 const SOURCE_RULE = 'where this comes from in the source material, as precisely as the material allows (e.g. "Reading 31, p. 214" or the section heading); an empty string when there is no source material. Never invent page numbers.';
 const S = (props, extra = {}) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props, ...extra });
 const str = { type: 'string' };
@@ -87,6 +88,7 @@ Topic of this unit: "${topic.title}".
 Other topics of the course (for scope; do not cover them here): ${all.filter((t) => t.id !== topic.id).map((t) => t.title).join('; ') || 'none'}.
 ${src}
 
+Figures and rules that change over time (tax rates and brackets, contribution limits, legal thresholds, regulatory rules — above all Brazilian legislation such as IR, come-cotas, PGBL/VGBL, fund taxation and the tax reform): write the reference year explicitly ("vigente em 2025") and never present an uncertain number as certain; if unsure of the current value, teach the rule and say the value must be checked.
 Write everything in ${LANGS[course.lang] || LANGS.pt}. Use **bold** for key terms. Write math inline as \\( ... \\) (LaTeX), never as plain text formulas.`;
 }
 
@@ -116,9 +118,9 @@ export async function generateMicros(course, topic, all, onProgress, jobId) {
   const data = await call({
     system: `You create micro-lessons for REVIEW: the learner has already studied this topic and needs to remember it for the exam.
 - Each micro-lesson is one learning objective of the exam.
-- "micros": 8-14 micro-lessons covering the most testable ideas of the topic, from the most important to the least. Each is about ONE idea: "title" (short); "points": 2-4 bullets of at most 25 words each, dense and exam-oriented (definitions, rules, numbers, exceptions, formulas); "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences; "source": ${SOURCE_RULE}`,
+- "micros": 8-14 micro-lessons covering the most testable ideas of the topic, from the most important to the least. Each is about ONE idea: "title" (short); "points": 2-4 bullets of at most 25 words each, dense and exam-oriented (definitions, rules, numbers, exceptions, formulas); "question": a recall question that makes the learner retrieve that idea from memory (not yes/no); "answer": a precise answer in 1-3 sentences; "source": ${SOURCE_RULE} "dated": ${DATED_RULE}`,
     user: context(course, topic, all),
-    schema: S({ micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str, source: str }) } }),
+    schema: S({ micros: { type: 'array', items: S({ title: str, points: strs, question: str, answer: str, source: str, dated: { type: 'boolean' } }) } }),
     maxTokens: 12000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 8000))),
     jobId,
@@ -132,9 +134,9 @@ export async function generateQuestions(course, topic, all, onProgress, jobId, l
   const data = await call({
     system: `You write exam-style multiple-choice questions on one topic.${likely ? `
 FOCUS: the questions MOST LIKELY to appear on this exam for this topic. Pick the high-yield concepts this exam tests every time (core definitions, the most-used formulas, classic case situations, frequent traps), in the way this exam usually asks them. Avoid trivia and rare edge cases. Also fill "why": one sentence on why this is likely to be tested.` : ''}
-- "questions": ${likely ? '8-10' : '10-15'} questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas. "source": ${SOURCE_RULE}`,
+- "questions": ${likely ? '8-10' : '10-15'} questions: "stem" (a short client case or scenario when useful), exactly ${n} "options" without letter prefixes, "correct" = 0-based index, "explanation" of why the right answer is right and each distractor is wrong, "difficulty". Distractors must reflect real mistakes. Vary the position of the correct answer. Mix easy, medium and hard. Include calculations when the topic has formulas. "source": ${SOURCE_RULE} "dated": ${DATED_RULE}`,
     user: context(course, topic, all),
-    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }, source: str, ...(likely ? { why: str } : {}) }) } }),
+    schema: S({ questions: { type: 'array', items: S({ stem: str, options: strs, correct: { type: 'integer' }, explanation: str, difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] }, source: str, dated: { type: 'boolean' }, ...(likely ? { why: str } : {}) }) } }),
     maxTokens: 16000,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 11000))),
     jobId,
@@ -221,4 +223,33 @@ Total about 350-600 words. No filler.`,
     onText: onProgress && ((k) => onProgress(Math.min(0.97, k / 4500))),
     jobId,
   });
+}
+
+// "Reportar erro": o aluno diz o que está errado; a IA confere e devolve o item corrigido (ou explica por que já estava certo).
+export async function fixItem(course, topic, kind, item, complaint) {
+  const lang = LANGS[course.lang] || LANGS.pt;
+  const q = kind === 'q';
+  const n = q ? item.options.length : 0;
+  const shown = q
+    ? JSON.stringify({ stem: item.stem, options: item.options, correct: item.correct, explanation: item.explanation, source: item.source || '' })
+    : JSON.stringify({ title: item.title, points: item.points, question: item.question, answer: item.answer, source: item.source || '' });
+  const fields = q
+    ? { stem: str, options: strs, correct: { type: 'integer' }, explanation: str }
+    : { title: str, points: strs, question: str, answer: str };
+  const data = await call({
+    system: `You review one study item (${q ? 'an exam multiple-choice question' : 'a learning objective / flashcard'}) that a learner reported as wrong. Check it carefully against well-established knowledge of the subject${topic?.sourceText ? ' and the source material' : ''}.
+- If the item has an error (fact, number, outdated rule, wrong answer key, ambiguous wording), fix it: "changed" = true and return the full corrected item.
+- If the item is correct and the report is a misunderstanding, "changed" = false and return the item unchanged.
+- "note": 1-3 sentences to the learner, in ${lang}: what was wrong and what changed, or why the item was already right.
+- For figures or rules that change over time, state the reference year ("vigente em 2025"); if you cannot be sure of the current value, say so in "note" and phrase the item so it teaches the rule without asserting an uncertain number. "dated": ${DATED_RULE}
+${q ? `- Keep exactly ${n} "options" without letter prefixes; "correct" is the 0-based index.` : ''}
+- Write in ${lang}. **bold** for key terms; math inline as \\( ... \\).`,
+    user: `Course: "${course.name}". Topic: "${topic?.title || ''}".${topic?.sourceText ? `\n<source name="${topic.sourceName || 'material'}">\n${topic.sourceText.slice(0, 30000)}\n</source>` : ''}\nItem: ${shown}\nLearner's report: ${complaint}`,
+    schema: S({ changed: { type: 'boolean' }, note: str, ...fields, source: str, dated: { type: 'boolean' } }),
+    maxTokens: 4000,
+    effort: 'medium',
+  });
+  if (q && !(Array.isArray(data.options) && data.options.length >= 2 && data.correct >= 0 && data.correct < data.options.length)) throw new Error('A correção veio incompleta. Tente de novo.');
+  if (!q && !(data.question && data.answer)) throw new Error('A correção veio incompleta. Tente de novo.');
+  return data;
 }

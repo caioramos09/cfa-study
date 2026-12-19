@@ -295,3 +295,13 @@ h1 { letter-spacing: -.02em; }
 .row.between.noprint { flex-wrap: nowrap; }
 .row.between.noprint .back { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.between.noprint .btn { flex: none; }
+
+/* Reportar erro e regra datada */
+.srcchip + .warnchip { margin-left: 6px; }
+.warnchip { background: color-mix(in srgb, var(--coral) 16%, var(--bg)); color: #7a2a17; }
+.report { margin: 6px 0 12px; }
+.replink { font: inherit; font-size: .82rem; color: var(--muted); background: none; border: 0; padding: 4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.repform { margin-top: 8px; }
+.fixed { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.fixed ul { padding-left: 18px; }
+@media (prefers-color-scheme: dark) { .warnchip { color: #ffc2b3; } }
