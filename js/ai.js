@@ -29,8 +29,9 @@ function friendly(e, got, t0) {
 
 // Chamada com resposta estruturada (JSON), em streaming, com troca automática de modelo (exceto Haiku).
 // Com o servidor conectado, o pedido roda lá (continua mesmo com o app fechado); jobId evita gerar duas vezes.
-async function call({ system, user, schema, maxTokens = 24000, effort = 'medium', onText, jobId }) {
-  const s = settings.get();
+async function call({ system, user, schema, maxTokens = 24000, effort = 'medium', onText, jobId, model }) {
+  const s = { ...settings.get() };
+  if (model) s.model = model;
   const body = { model: s.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }], output_config: { effort, format: { type: 'json_schema', schema } } };
   const haiku = s.model.startsWith('claude-haiku');
   if (serverOn()) {
@@ -154,4 +155,37 @@ export async function suggestTopics(name, text, lang) {
     effort: 'low',
   });
   return (data.topics || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 30);
+}
+
+// "Explicar de outro jeito": explicação curta de um item (questão ou objetivo), em 5 estilos.
+export const EXPLAIN_MODES = [
+  ['simples', 'Simples'],
+  ['analogia', 'Com analogia'],
+  ['zero', 'Do zero'],
+  ['prova', 'Nível prova'],
+  ['historia', 'Em história'],
+];
+const MODE_RULES = {
+  simples: 'Explain it as simply as possible for a smart adult with no background: plain words, no jargon (or define it in passing), short sentences. 80-150 words.',
+  analogia: 'Explain it with ONE concrete everyday analogy for adults (money at home, work, shopping, traffic...). Then map the analogy back to the concept precisely, saying where the analogy stops working. 100-170 words.',
+  zero: 'Explain it from first principles: start from the most basic definitions and build step by step (numbered steps) until the answer follows logically. Show any calculation. 120-220 words.',
+  prova: 'Explain it at expert, exam level: precise terms, the rule and its exceptions, how the exam tests it, the trap in the distractors and how to recognize it next time. 120-200 words.',
+  historia: 'Turn it into a short, memorable story or scene with a character facing a real decision, where the concept is what decides the outcome. End with one line starting with "Para lembrar:" (translated to the output language). 120-200 words.',
+};
+export async function explainItem(course, topic, kind, item, mode, pick) {
+  const s = settings.get();
+  const lang = LANGS[course.lang] || LANGS.pt;
+  const what = kind === 'q'
+    ? `Exam question: ${item.stem}\nOptions:\n${item.options.map((o, i) => `${'ABCDE'[i]}) ${o}`).join('\n')}\nCorrect answer: ${'ABCDE'[item.correct]}) ${item.options[item.correct]}${pick != null && pick !== item.correct ? `\nThe learner chose: ${'ABCDE'[pick]}) ${item.options[pick]} (wrong; address why that choice is tempting and wrong)` : ''}\nOfficial explanation: ${item.explanation}`
+    : `Learning objective: ${item.title}\nKey points: ${(item.points || []).join(' | ')}\nRecall question: ${item.question}\nAnswer: ${item.answer}`;
+  const data = await call({
+    system: `You are a great tutor helping a learner who did not get this item. ${MODE_RULES[mode] || MODE_RULES.simples}
+Write in ${lang}. Plain paragraphs separated by blank lines (or a short numbered list when steps help). Use **bold** for the key term. Math inline as \\( ... \\). Do not repeat the question. Be accurate; do not invent facts or rules.`,
+    user: `Course: "${course.name}". Topic: "${topic?.title || ''}".\n${what}`,
+    schema: S({ text: str }),
+    maxTokens: 1500,
+    effort: 'low',
+    model: s.model.startsWith('claude-haiku') ? s.model : 'claude-sonnet-5-5',
+  });
+  return String(data.text || '').trim();
 }

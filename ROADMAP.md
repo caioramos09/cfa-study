@@ -24,6 +24,15 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 3.2: "Explicar de outro jeito" (19/12/2026) 🟢
+Etapa 1 das ferramentas inspiradas em comandos de estudo (/eli5, /analogy, /firstprinciples, /expert, /storymode).
+- Em toda questão respondida na sessão, na correção do simulado e em toda revisão de objetivo (depois de mostrar a resposta): botões **Simples · Com analogia · Do zero · Nível prova · Em história**.
+- Explicação curta (80-220 palavras) daquele item; quando a resposta foi errada, explica por que a alternativa escolhida engana.
+- Usa o **Sonnet** (mais barato; Haiku se esse for o modelo escolhido), pelo servidor quando conectado.
+- Fica **guardada no item** (✓ no botão): tocar de novo não chama a IA; sincroniza com o outro aparelho.
+- Próximas etapas: 2) dúvidas comuns, resumo de 1 página, guia de estudos para imprimir e simulado "mais prováveis"; 3) tutor socrático por módulo.
+- Verificado: `tests/e2e.js` (47 checagens, zero erros).
+
 ### 3.1: mais fiel ao visual do protótipo (14/12/2026) 🟢
 - Coluna estreita também no Mac (520 px), abas só com texto, sem barra no topo nas 4 abas (curso e engrenagem na linha da data do Hoje), cartões sem borda e mais arredondados, sessão sem nada além da fila.
 

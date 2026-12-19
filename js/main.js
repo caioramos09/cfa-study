@@ -1,6 +1,6 @@
 // Estudos: cursos → tópicos. Cada tópico tem aula completa, micro-aulas (para lembrar) e questões (para os simulados).
 import { db, uid, settings } from './store.js';
-import { generateLesson, generateMicros, generateQuestions, suggestTopics, testKey, MODELS } from './ai.js';
+import { generateLesson, generateMicros, generateQuestions, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem } from './ai.js';
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
@@ -38,9 +38,10 @@ function render(html, handlers = {}, keepScroll = false) {
 }
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
-  if (!el || !H[el.dataset.act]) return;
+  const fn = el && (H[el.dataset.act] || GLOBAL[el.dataset.act]);
+  if (!fn) return;
   e.preventDefault();
-  H[el.dataset.act](el, e);
+  fn(el, e);
 });
 document.addEventListener('input', (e) => {
   const el = e.target.closest('[data-input]');
@@ -69,7 +70,40 @@ async function load() {
   course = courses.find((c) => c.id === settings.get().course) || courses[0] || null;
   topics = course ? (await db.by('topics', 'courseId', course.id)).sort((a, b) => a.order - b.order) : [];
 }
+// "Explicar de outro jeito": botões sob uma questão ou objetivo; a explicação fica guardada no item.
+const paras = (t) => String(t).split(/\n{2,}/).map((p) => `<p>${inline(p)}</p>`).join('');
+function explainBox(kind, item, pick) {
+  const ex = item.explain || {};
+  return `<div class="explain" data-kind="${kind}" data-id="${esc(item.id)}"${pick != null ? ` data-pick="${pick}"` : ''}>
+    <p class="muted small">Não ficou claro? Explicar de outro jeito:</p>
+    <div class="exrow">${EXPLAIN_MODES.map(([m, l]) => `<button class="exb ${ex[m] ? 'has' : ''}" data-act="explain" data-m="${m}">${l}</button>`).join('')}</div>
+    <div class="exout"></div>
+  </div>`;
+}
 const GLOBAL = {
+  explain: async (el) => {
+    const box = el.closest('.explain'); const out = box.querySelector('.exout');
+    const kind = box.dataset.kind, id = box.dataset.id, mode = el.dataset.m;
+    const label = el.textContent.replace(' ✓', '');
+    box.querySelectorAll('.exb').forEach((b) => b.classList.toggle('on', b === el));
+    const store = kind === 'q' ? 'questions' : 'micros';
+    const item = await db.get(store, id);
+    if (!item) return;
+    if (item.explain?.[mode]) { out.innerHTML = `<div class="card exbox"><b>${esc(label)}</b>${paras(item.explain[mode])}</div>`; return; }
+    if (!canGen()) { out.innerHTML = '<p class="st bad small">Conecte o servidor ou coloque a chave da API nos ajustes.</p>'; return; }
+    out.innerHTML = '<p class="muted small">Escrevendo a explicação…</p>';
+    box.querySelectorAll('.exb').forEach((b) => { b.disabled = true; });
+    try {
+      const c = await db.get('courses', item.courseId);
+      const t = await db.get('topics', item.topicId);
+      const text = await explainItem(c, t, kind, item, mode, box.dataset.pick != null ? +box.dataset.pick : null);
+      const cur = await db.get(store, id); // pode ter mudado (revisão) enquanto gerava
+      if (cur) { cur.explain = { ...(cur.explain || {}), [mode]: text }; await db.put(store, cur); }
+      if (out.isConnected) { out.innerHTML = `<div class="card exbox"><b>${esc(label)}</b>${paras(text)}</div>`; el.classList.add('has'); }
+    } catch (e) {
+      if (out.isConnected) out.innerHTML = `<p class="st bad small">${esc(e.message)}</p>`;
+    } finally { box.querySelectorAll('.exb').forEach((b) => { b.disabled = false; }); }
+  },
   pickcourse: (el) => {
     if (el.value === '__new') return go('#/novo');
     settings.set({ course: el.value });
@@ -560,7 +594,7 @@ function review(deck) {
       <div class="card flash playcard" style="--mc:${colorOf(tIdx[m.topicId] ?? 0)}">
         <p class="kicker">${esc(tName[m.topicId] || '')}</p>
         <p class="q">${inline(m.question)}</p>
-        ${shown ? `<div class="ans"><p><b>${inline(m.answer)}</b></p><div class="mini"><span class="tag">Micro-aula · ${esc(m.title)}</span><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div></div>`
+        ${shown ? `<div class="ans"><p><b>${inline(m.answer)}</b></p><div class="mini"><span class="tag">Micro-aula · ${esc(m.title)}</span><ul>${(m.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div></div>${explainBox('m', m)}`
         : '<p class="muted">Tente lembrar a resposta antes de ver.</p>'}
       </div>
       ${shown ? `<div class="grades">
@@ -741,6 +775,7 @@ async function viewSessao() {
         ${it.perm.map((j, k) => `<button class="opt ${ui.done ? (j === x.correct ? 'right' : j === ui.pick ? 'wrong' : '') : ui.pick === j ? 'sel' : ''}" data-act="pick" data-j="${j}" ${ui.done ? 'disabled' : ''}><b>${LETTERS[k]}</b><span>${inline(x.options[j])}</span></button>`).join('')}
         ${srcChip(x)}
         ${ui.done ? `<div class="card fb ${ok ? 'okb' : 'badb'}"><b>${ok ? 'Certo' : 'Errado'}${!ok && ui.conf === 2 ? ' · você tinha certeza' : ''}</b>${!ok && ui.conf === 2 ? '<p class="small">Erro com certeza é o mais perigoso na prova: vale anotar este ponto.</p>' : ''}<div class="expl">${inline(x.explanation)}</div></div>
+          ${explainBox('q', x, ok ? null : ui.pick)}
           <button class="btn primary wide" data-act="next">Continuar</button>`
         : `<button class="btn primary wide" data-act="confirm" ${ui.pick == null ? 'disabled' : ''}>Confirmar</button>`}
         ${foot}`, {
@@ -785,6 +820,7 @@ async function viewSessao() {
         <p class="q">${inline(x.question)}</p>
         ${ui.shown ? `<div class="ans"><p><b>${inline(x.answer)}</b></p><div class="mini"><span class="tag">${esc(x.title)}</span><ul>${(x.points || []).map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div>${srcChip(x)}</div>` : '<p class="muted">Tente lembrar a resposta antes de ver.</p>'}
       </div>
+      ${ui.shown ? explainBox('m', x) : ''}
       ${ui.shown ? `<div class="grades"><button class="g g1" data-act="grade" data-g="1">Não lembrei</button><button class="g g2" data-act="grade" data-g="2">Com esforço</button><button class="g g3" data-act="grade" data-g="3">Lembrei</button></div>`
       : '<button class="btn primary wide" data-act="show">Mostrar resposta</button>'}
       ${s.st.combo >= 3 ? `<p class="combo center">combo ${s.st.combo}</p>` : ''}${foot}`, {
@@ -952,7 +988,7 @@ async function viewResult(id) {
     ${a.items.map(({ q, pick }, k) => `<details class="card corr"><summary>${pick === q.correct ? '<span class="okc">✓</span>' : '<span class="badc">✗</span>'} ${k + 1}. ${esc(q.stem.replace(/\\\(|\\\)/g, '').slice(0, 90))}${q.stem.length > 90 ? '…' : ''}</summary>
       <p class="stem">${inline(q.stem)}</p>
       ${q.options.map((o, j) => `<div class="opt ${j === q.correct ? 'right' : j === pick ? 'wrong' : ''}"><b>${LETTERS[j]}</b><span>${inline(o)}</span></div>`).join('')}
-      <div class="expl">${inline(q.explanation)}</div></details>`).join('')}`, {
+      <div class="expl">${inline(q.explanation)}</div>${explainBox('q', q)}</details>`).join('')}`, {
     back: () => go('#/simulados'),
   });
 }

@@ -257,3 +257,14 @@ h1 { letter-spacing: -.02em; }
 .sesshead { gap: 12px; }
 .sesshead span:first-child { flex: none; }
 .inpick { field-sizing: content; }
+
+/* Explicar de outro jeito */
+.explain { margin: 12px 0; }
+.explain > p { margin: 0 0 6px; }
+.exrow { display: flex; flex-wrap: wrap; gap: 6px; }
+.exb { font: inherit; font-size: .82rem; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.exb.has::after { content: ' ✓'; color: var(--muted); }
+.exb.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); font-weight: 700; }
+.exb:disabled { opacity: .6; }
+.exbox { margin-top: 10px; background: color-mix(in srgb, var(--hl) 14%, var(--card)); }
+.exbox p { margin: 8px 0 0; line-height: 1.55; }

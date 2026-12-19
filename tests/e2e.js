@@ -35,6 +35,7 @@ function answerFor(body) {
   if (sc.properties.ok) return { ok: true };
   if (sc.properties.topics) return { topics: ['Gramática', 'Lógica', 'Retórica'] };
   if (sc.properties.sections) return lesson;
+  if (sc.properties.text) return { text: 'Explicação **simples**: pense no PV como o preço hoje de um dinheiro que só chega depois.\n\nPara lembrar: \\(PV = FV/(1+r)\\).' };
   if (sc.properties.micros) return { micros: drill(4).micros };
   if (sc.properties.questions) return { questions: drill(+((body.system.match(/exactly (\d) "options"/) || [])[1] || 4)).questions };
   return {};
@@ -164,7 +165,7 @@ function sse(text) {
   await page.click('[data-act=start]');
   await page.waitForSelector('.sessbar');
   check(!(await page.isVisible('#tabs')), 'sessão esconde as abas e mostra a barra "Sessão · itens · pausar"');
-  let nQ = 0, nRev = 0, sawConf = false, sawSrc = false, paused = false;
+  let nQ = 0, nRev = 0, sawConf = false, sawSrc = false, paused = false, exOk = false, exCache = false, exRev = false;
   for (let i = 0; i < 25; i++) {
     await page.waitForSelector('[data-act=got], [data-act=confirm], [data-act=show], .end');
     if (await page.$('.end')) break;
@@ -186,10 +187,24 @@ function sse(text) {
       await page.locator('[data-act=pick]', { hasText: nQ === 0 ? '90,9' : '100' }).click();
       await page.click('[data-act=confirm]');
       await page.waitForSelector('[data-act=next]');
+      if (nQ === 0) {
+        const n0 = bodies.length;
+        await page.click('.exb[data-m=analogia]');
+        await page.waitForSelector('.exbox');
+        const exReq = bodies.slice(n0).find((b) => b.body.output_config.format.schema.properties.text);
+        exOk = (await page.textContent('.exbox')).includes('Com analogia') && !!(await page.$('.exbox .katex')) && exReq?.body.model === 'claude-sonnet-5-5' && exReq.body.system.includes('ONE concrete everyday analogy') && exReq.body.messages[0].content.includes('The learner chose');
+        await page.click('.exb[data-m=simples]'); await page.waitForFunction(() => document.querySelector('.exbox b')?.textContent === 'Simples');
+        const n1 = bodies.length;
+        await page.click('.exb[data-m=analogia]'); await page.waitForFunction(() => document.querySelector('.exbox b')?.textContent === 'Com analogia');
+        exCache = bodies.length === n1 && !!(await page.$('.exb.has[data-m=analogia]'));
+        await page.screenshot({ path: path.join(OUT, 'v3-3b-explicar.png'), fullPage: true });
+      }
       nQ++;
       await page.click('[data-act=next]'); continue;
     }
     await page.click('[data-act=show]');
+    await page.waitForSelector('.grades');
+    exRev = exRev || (await page.$$('.explain .exb')).length === 5;
     await page.click(`[data-act=grade][data-g="${nRev === 0 ? 1 : 3}"]`);
     nRev++;
   }
@@ -197,6 +212,9 @@ function sse(text) {
   const endTxt = await page.textContent('main');
   check(sawConf && sawSrc && nQ === 3, 'questões pedem a confiança antes e mostram a fonte');
   check(paused, 'pausar guarda a sessão e "Continuar" volta de onde parou');
+  check(exOk, '"Explicar de outro jeito": explicação curta, com fórmula, pelo Sonnet, considerando a alternativa errada');
+  check(exCache, 'explicação já gerada fica guardada (tocar de novo não chama a IA)');
+  check(exRev, 'revisão de objetivo também oferece os 5 jeitos de explicar');
   check(endTxt.includes('Sessão concluída') && endTxt.includes('4 revisões') && endTxt.includes('2/3 questões certas') && endTxt.includes('1 erro(s) com "certeza"'), 'fim da sessão: revisões (com "não lembrei" repetido), acertos e erros com certeza');
   check((await page.textContent('.card.badge.new')).includes('Primeiro passo'), 'conquista nova aparece no fim da sessão');
   await page.screenshot({ path: path.join(OUT, 'v3-4-fim.png'), fullPage: true });
@@ -217,7 +235,7 @@ function sse(text) {
     if (await page.$('[data-act=next]')) await page.click('[data-act=next]'); else await page.click('[data-act=finish]');
   }
   await page.waitForSelector('.hero .big');
-  check((await page.textContent('.hero .big')).trim() === '60%' && (await page.$$('details.corr')).length === 5, 'simulado: nota, por módulo e correção');
+  check((await page.textContent('.hero .big')).trim() === '60%' && (await page.$$('details.corr')).length === 5 && (await page.$$('details.corr .explain')).length === 5, 'simulado: nota, por módulo e correção (com "explicar de outro jeito")');
   await page.click('#tabs a[data-tab=sim]');
   await waitTitle('Simulados');
   check((await page.textContent('label:has(#s-wrong)')).includes('(2)'), 'opção "só as que errei" com as 2 erradas');
