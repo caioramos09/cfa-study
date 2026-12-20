@@ -253,3 +253,31 @@ ${q ? `- Keep exactly ${n} "options" without letter prefixes; "correct" is the 0
   if (!q && !(data.question && data.answer)) throw new Error('A correção veio incompleta. Tente de novo.');
   return data;
 }
+
+// Tutor socrático: uma pergunta por vez; erro → dica e nova pergunta; lacuna confirmada → objetivo novo.
+export async function tutorTurn(course, topic, all, objectives, turns, finish = false) {
+  const lang = LANGS[course.lang] || LANGS.pt;
+  const transcript = turns.map((t) => `${t.role === 'tutor' ? 'TUTOR' : 'LEARNER'}: ${t.text}`).join('\n') || '(no turns yet: open the session)';
+  const asked = turns.filter((t) => t.role === 'tutor' && t.q).length;
+  return call({
+    system: `You are a Socratic private tutor for ONE exam topic. You teach by asking, one question at a time, until the learner masters the topic.
+Rules:
+- Ask exactly ONE question per turn, short and concrete (concept, application, mini-case or calculation). Start from the most important ideas; go deeper as the learner gets things right; return to points they missed.
+- Evaluate the learner's last answer: "verdict" = correct | partial | wrong ("none" only on the opening turn). "feedback": 1-3 sentences: confirm what was right and correct what was wrong. On a wrong or partial answer, do NOT give the full answer at once: give a hint and ask a simpler or guiding question about the same point. If the learner fails the same point twice (or says they don't know), explain it briefly in "feedback" and move on.
+- When the learner shows a real gap (wrong twice, or "don't know"), fill "gap" (has = true) with a review card for that point: "title", 2-4 "points", a recall "question" and its "answer". Otherwise has = false and the other gap fields are empty.
+- Finish ("done" = true, "question" empty) when the learner has answered well the main ideas (usually after 6-12 questions), or when asked to finish. Then "summary": 2-4 sentences on what they master and what to review.
+- Figures that change over time: state the reference year. Never invent rules.
+- Write in ${lang}, warm and direct, adult to adult. **bold** for key terms; math inline as \\( ... \\).`,
+    user: `${context(course, topic, all)}
+
+Objectives of this topic (to probe): ${objectives.slice(0, 30).join(' | ') || '(none yet: use the core ideas of the topic)'}
+Questions asked so far: ${asked}.
+Transcript:
+${transcript}
+${finish ? '\nThe learner asked to FINISH NOW: evaluate the last answer if any, set done = true and write the summary.' : '\nWrite the next tutor turn.'}`,
+    schema: S({ feedback: str, verdict: { type: 'string', enum: ['none', 'correct', 'partial', 'wrong'] }, question: str, done: { type: 'boolean' }, summary: str, gap: S({ has: { type: 'boolean' }, title: str, points: strs, question: str, answer: str }) }),
+    maxTokens: 2500,
+    effort: 'low',
+    model: settings.get().model.startsWith('claude-haiku') ? settings.get().model : 'claude-sonnet-5-5',
+  });
+}

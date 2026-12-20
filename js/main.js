@@ -1,6 +1,6 @@
 // Estudos: cursos → tópicos. Cada tópico tem aula completa, micro-aulas (para lembrar) e questões (para os simulados).
 import { db, uid, settings } from './store.js';
-import { generateLesson, generateMicros, generateQuestions, generateFaq, generateSheet, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem, fixItem } from './ai.js';
+import { generateLesson, generateMicros, generateQuestions, generateFaq, generateSheet, suggestTopics, testKey, MODELS, EXPLAIN_MODES, explainItem, fixItem, tutorTurn } from './ai.js';
 import { esc, inline, lessonHtml, words } from './render.js';
 import { newState, schedule, retrievability } from './fsrs.js';
 import { extract } from './ingest.js';
@@ -504,7 +504,7 @@ async function viewAula(id) {
       ${row('sheet', !!t.sheet, t.sheet ? 'pronto para revisar ou imprimir' : 'o módulo inteiro numa página', `<a class="btn small primary" href="#/resumo/${esc(id)}">Abrir</a>`)}
       ${row('likely', qs.some((q) => q.likely), qs.some((q) => q.likely) ? `${qs.filter((q) => q.likely).length} questões, entram nos simulados` : 'o que tem mais chance de cair', `<a class="btn small" href="#/simulados">Simulado</a>`)}
     </div>
-    <div class="row">${ms.length ? `<a class="btn" href="#/micro/${esc(id)}">Revisar os ${ms.length} objetivos</a>` : ''}${qs.length >= 3 ? '<button class="btn" data-act="challenge">Desafio do módulo</button>' : ''}</div>
+    <div class="row"><a class="btn hl" href="#/tutor/${esc(id)}">Tutor${t.tutor?.turns?.length && !t.tutor.done ? ' (continuar)' : ''}</a>${ms.length ? `<a class="btn" href="#/micro/${esc(id)}">Revisar os ${ms.length} objetivos</a>` : ''}${qs.length >= 3 ? '<button class="btn" data-act="challenge">Desafio do módulo</button>' : ''}</div>
     <div class="card form">
       <label>Peso na prova (%)<input id="t-w" type="number" inputmode="decimal" min="0" max="100" step="0.5" value="${weightOf(t)}" data-input="weight"></label>
       <p class="muted small">Usado na prontidão e em "onde você mais perde pontos".${trackOf(course) === 'CFA' && !(+t.weight > 0) ? ' Valor inicial: ponto médio da faixa oficial do CFA.' : ''}</p>
@@ -1121,6 +1121,74 @@ async function viewGuia() {
   });
 }
 
+// ---------- TUTOR SOCRÁTICO (por módulo) ----------
+const VERDICT = { correct: '✓ Certo', partial: '◐ Quase', wrong: '✗ Ainda não' };
+async function viewTutor(id) {
+  setTab('mapa');
+  const t = await db.get('topics', id);
+  if (!t) return go('#/mapa');
+  let busy = false, err = '';
+  const turns = () => t.tutor?.turns || [];
+  const save = async () => { const cur = await db.get('topics', id); if (!cur) return; cur.tutor = t.tutor; await db.put('topics', cur); };
+  async function step(answer, finish = false) {
+    if (busy) return;
+    if (!canGen()) { err = 'Conecte o servidor ou coloque a chave da API nos ajustes.'; return draw(); }
+    t.tutor ||= { turns: [], startedAt: Date.now() };
+    if (answer) t.tutor.turns.push({ role: 'me', text: answer });
+    busy = true; err = ''; draw();
+    try {
+      const c = await db.get('courses', t.courseId);
+      const ms = (await db.by('micros', 'topicId', id)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      const now = Date.now();
+      const objs = [...ms].sort((a, b) => ({ f: 0, n: 1, l: 2, d: 3 })[tileOf(a, now)] - ({ f: 0, n: 1, l: 2, d: 3 })[tileOf(b, now)]).map((m) => m.title);
+      const r = await tutorTurn(c, t, topics, objs, turns(), finish);
+      const turn = { role: 'tutor', text: [r.feedback, r.done ? '' : r.question].filter(Boolean).join('\n\n'), verdict: r.verdict !== 'none' ? r.verdict : undefined, q: !r.done && !!r.question };
+      if (r.gap?.has && r.gap.question && r.gap.answer) {
+        const order = ms.reduce((a, m) => Math.max(a, m.order ?? 0), 0) + 1;
+        await db.put('micros', { id: uid(), courseId: t.courseId, topicId: id, order, title: r.gap.title || 'Ponto do tutor', points: r.gap.points || [], question: r.gap.question, answer: r.gap.answer, source: 'tutor', ...newState(), due: now });
+        turn.gap = r.gap.title || r.gap.question;
+      }
+      t.tutor.turns.push(turn);
+      if (r.done) Object.assign(t.tutor, { done: true, summary: r.summary, endedAt: Date.now() });
+      await db.put('log', { type: 'tutor', ts: Date.now(), courseId: t.courseId, topicId: id, verdict: r.verdict });
+      await save();
+    } catch (e) {
+      err = e.message;
+      if (answer) t.tutor.turns.pop(); // devolve a resposta para a caixa
+      busy = false; draw(answer); return;
+    }
+    busy = false; draw();
+  }
+  function draw(keep = '') {
+    const tt = turns();
+    const done = t.tutor?.done;
+    const nq = tt.filter((x) => x.role === 'tutor' && x.verdict).length;
+    const ok = tt.filter((x) => x.verdict === 'correct').length;
+    render(`<div class="row between tophead"><button class="back" data-act="back">‹ ${esc(t.title)}</button>${tt.length && !done ? '<button class="link small" data-act="finish">Encerrar</button>' : ''}</div>
+      <p class="kicker">Tutor${nq ? ` · ${ok} de ${nq} certas` : ''}</p>
+      ${!tt.length && !busy ? `<h1>${esc(t.title)}</h1><div class="card"><p>O tutor faz <b>uma pergunta por vez</b>. Se você errar, ele dá uma dica e pergunta de novo; o que você não souber vira objetivo no Mapa. Ele encerra quando você dominar o módulo, ou quando você pedir.</p></div>
+        <button class="btn hl wide" data-act="start">Começar</button>` : ''}
+      <div class="chat">${tt.map((x) => x.role === 'me'
+        ? `<div class="bub me">${inline(x.text)}</div>`
+        : `<div class="bub tutor">${x.verdict ? `<span class="vd v-${x.verdict}">${VERDICT[x.verdict]}</span>` : ''}${paras(x.text)}${x.gap ? `<p class="gapnote">＋ "${esc(x.gap)}" virou objetivo no Mapa</p>` : ''}</div>`).join('')}
+        ${busy ? '<div class="bub tutor typing">Tutor pensando…</div>' : ''}
+      </div>
+      ${err ? `<p class="st bad small">${esc(err)}</p>` : ''}
+      ${done ? `<div class="card exbox"><b>Resumo da conversa</b><p>${inline(t.tutor.summary || '')}</p></div><button class="btn wide" data-act="restart">Nova conversa</button><a class="btn wide ghost" href="#/mapa">Ver o mapa</a>`
+      : tt.length ? `<div class="chatin"><textarea id="tu-a" rows="3" placeholder="Sua resposta" ${busy ? 'disabled' : ''}>${esc(keep)}</textarea>
+        <div class="row"><button class="btn primary" data-act="send" ${busy ? 'disabled' : ''}>Responder</button><button class="btn ghost" data-act="dunno" ${busy ? 'disabled' : ''}>Não sei</button></div></div>` : ''}`, {
+      back: () => go('#/aula/' + id),
+      start: () => step(''),
+      send: () => { const a = $('tu-a').value.trim(); if (!a) return toast('Escreva sua resposta (ou toque em "Não sei").'); step(a); },
+      dunno: () => step('Não sei.'),
+      finish: () => step('', true),
+      restart: async () => { if (!confirm('Começar uma nova conversa? A anterior será apagada (os objetivos criados ficam).')) return; t.tutor = null; await save(); draw(); },
+    });
+    if (tt.length) window.scrollTo(0, document.body.scrollHeight);
+  }
+  draw();
+}
+
 // ---------- PROGRESSO DETALHADO (aberto pelo Mapa) ----------
 function shuffleQ(q) { const perm = shuffle(q.options.map((_, j) => j)); return { ...q, options: perm.map((j) => q.options[j]), correct: perm.indexOf(q.correct) }; }
 async function startChallenge(id) {
@@ -1290,7 +1358,7 @@ async function route() {
   cleanup?.(); cleanup = null;
   const [, name = '', arg] = (location.hash || '#/').split('/');
   view = name;
-  document.body.classList.toggle('insession', name === 'sessao');
+  document.body.classList.toggle('insession', name === 'sessao' || name === 'tutor');
   await load();
   document.body.dataset.view = course ? (name || 'hoje') : 'novo';
   header();
@@ -1304,6 +1372,7 @@ async function route() {
     if (name === 'sessao') return await viewSessao();
     if (name === 'aula') return await viewAula(arg);
     if (name === 'duvidas') return await viewDuvidas(arg);
+    if (name === 'tutor') return await viewTutor(arg);
     if (name === 'resumo') return await viewResumo(arg);
     if (name === 'guia') return await viewGuia();
     if (name === 'ler') return await viewLer(arg);

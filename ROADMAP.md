@@ -24,6 +24,15 @@ Pedido do usuário: "comece do zero; eu só preciso de i) micro-aulas para lembr
 **Não validado**: IA real e Safari real do iPhone. A geração usa 2 chamadas por tópico (aula; micro-aulas + questões); no iPhone, mantenha o app aberto durante a geração (se cair, recomeça sozinho ao voltar).
 **Próximos passos possíveis**: ligar o app novo ao servidor (`servidor/api.php`: contas, sincronização e geração em lotes com o app fechado), que já existe e está testado.
 
+### 3.5: tutor socrático por módulo (20/12/2026) 🟢
+Etapa 3 das ferramentas (/socratic, /quizme, /teachme).
+- Página do módulo → **Tutor**: conversa em tela cheia, **uma pergunta por vez**, começando pelos objetivos que você mais esquece ou ainda não viu.
+- Cada resposta recebe veredito (certo · quase · ainda não) e retorno curto; no erro, **dica e nova pergunta** em vez da resposta pronta; errou duas vezes ou "Não sei" → explica e segue.
+- **Lacuna confirmada vira objetivo novo no Mapa** (entra como objetivo novo na sessão).
+- Encerra quando você domina o módulo (ou ao tocar em Encerrar) com um **resumo** do que dominou e do que revisar; a conversa fica guardada (dá para continuar depois) e conta para a sequência de dias.
+- Usa o Sonnet (rápido e barato), pelo servidor quando conectado.
+- Verificado: `tests/e2e.js` (61 checagens, zero erros). Não validado com a IA real.
+
 ### 3.4: "Reportar erro" e regras que mudam com o tempo (19/12/2026) 🟢
 Decisão: o conteúdo é gerado pela IA (sem depender de uploads); o risco maior são números e regras que mudam (sobretudo legislação brasileira no CFP).
 - Toda geração escreve o ano de referência ("vigente em 2025") nesses pontos e não afirma número incerto; objetivos e questões vêm marcados (`dated`) e mostram **"⚠ regra que muda com o tempo: confira a vigente"**.

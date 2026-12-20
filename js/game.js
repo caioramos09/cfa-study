@@ -26,7 +26,7 @@ export function daily(log, now = Date.now()) {
   const reviews = {};
   const active = new Set();
   for (const l of log) {
-    if (!['micro', 'read', 'sim'].includes(l.type)) continue;
+    if (!['micro', 'read', 'sim', 'q', 'tutor'].includes(l.type)) continue;
     const k = dayKey(l.ts);
     active.add(k);
     if (l.type === 'micro') reviews[k] = (reviews[k] || 0) + 1;

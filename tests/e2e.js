@@ -34,6 +34,14 @@ function answerFor(body) {
   const sc = body.output_config.format.schema;
   if (sc.properties.ok) return { ok: true };
   if (sc.properties.topics) return { topics: ['Gramática', 'Lógica', 'Retórica'] };
+  if (sc.properties.verdict) {
+    const u = body.messages[0].content;
+    const blank = { has: false, title: '', points: [], question: '', answer: '' };
+    if (u.includes('FINISH NOW')) return { feedback: 'Boa conversa.', verdict: 'none', question: '', done: true, summary: 'Você domina a relação entre **taxa** e PV; revise o efeito do prazo.', gap: blank };
+    if (!u.includes('LEARNER:')) return { feedback: '', verdict: 'none', question: 'O que acontece com o PV quando a taxa sobe?', done: false, summary: '', gap: blank };
+    if (/LEARNER: Não sei\.\s*$/.test(u.split('\nThe learner')[0].split('\nWrite the next')[0])) return { feedback: 'Sem problema: o prazo maior desconta por mais períodos, então o PV **cai**.', verdict: 'wrong', question: 'E se a taxa for zero, quanto vale o PV?', done: false, summary: '', gap: { has: true, title: 'Prazo e PV', points: ['Prazo maior, PV menor'], question: 'O que acontece com o PV quando o prazo aumenta?', answer: 'Cai.' } };
+    return { feedback: 'Isso: com taxa maior o desconto é maior.', verdict: 'correct', question: 'E quando o prazo aumenta?', done: false, summary: '', gap: blank };
+  }
   if (sc.properties.changed) return sc.properties.stem
     ? { changed: true, note: 'A resposta certa estava trocada.', stem: 'Q corrigida', options: ['1', '2', '3', '4'], correct: 2, explanation: 'Agora sim.', source: '', dated: false }
     : { changed: true, note: 'A alíquota mudou; ajustei com o ano de referência.', title: 'Ideia corrigida', points: ['Regra vigente em 2025'], question: 'Pergunta corrigida?', answer: 'Resposta corrigida.', source: '', dated: true };
@@ -334,7 +342,30 @@ function sse(text) {
   await page.click('.card.micro >> nth=1 >> [data-act=repdel]');
   await page.waitForFunction(() => document.querySelectorAll('.card.micro').length === 2);
   check((await idb(async (all, tid) => (await all('micros')).filter((m) => m.topicId === tid).length, tidCfp)) === 2, 'reportar erro: remover tira o item das revisões');
-  await page.click('#tabs a[data-tab=hoje]');
+  // ---- 7d. Tutor socrático do módulo ----
+  await page.goto('http://localhost:8765/#/aula/' + tidCfp);
+  await page.click('a[href^="#/tutor/"]');
+  await page.waitForSelector('[data-act=start]');
+  check(!(await page.isVisible('#tabs')), 'tutor abre em tela cheia (sem abas)');
+  const nt = bodies.length;
+  await page.click('[data-act=start]');
+  await page.waitForSelector('.bub.tutor:not(.typing)');
+  const tuReq = bodies.slice(nt).find((b) => b.body.output_config.format.schema.properties.verdict);
+  check((await page.textContent('.chat')).includes('O que acontece com o PV') && tuReq?.body.model === 'claude-sonnet-5-5' && tuReq.body.system.includes('Socratic') && tuReq.body.messages[0].content.includes('Ideia corrigida'), 'tutor faz a primeira pergunta usando os objetivos do módulo');
+  await page.fill('#tu-a', 'Cai, porque o desconto é maior.');
+  await page.click('[data-act=send]');
+  await page.waitForSelector('.vd.v-correct');
+  await page.click('[data-act=dunno]');
+  await page.waitForSelector('.gapnote');
+  const gapM = await idb(async (all, tid) => (await all('micros')).filter((m) => m.topicId === tid && m.source === 'tutor'), tidCfp);
+  check((await page.$$('.bub.me')).length === 2 && !!(await page.$('.vd.v-wrong')) && gapM.length === 1 && gapM[0].state === 'new', 'resposta certa e "não sei": a lacuna vira objetivo novo no Mapa');
+  await page.screenshot({ path: path.join(OUT, 'v3-12-tutor.png'), fullPage: true });
+  await page.click('[data-act=finish]');
+  await page.waitForSelector('[data-act=restart]');
+  await page.reload();
+  await page.waitForSelector('.exbox');
+  check((await page.textContent('.exbox')).includes('Resumo da conversa') && (await page.$$('.bub')).length === 6 && (await page.textContent('.kicker')).includes('1 de 2 certas'), 'encerrar mostra o resumo; a conversa fica guardada');
+  await page.goto('http://localhost:8765/#/hoje');
   await page.waitForSelector('.inpick');
 
   // ---- 8. Trocar de curso: CFA não mistura com CFP ----
@@ -367,7 +398,7 @@ function sse(text) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]);
   const bk = path.join(OUT, 'estudos2-backup.json'); await dl.saveAs(bk);
   const bj = JSON.parse(fs.readFileSync(bk, 'utf8'));
-  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 2 && bj.attempts.length === 2, 'backup exporta cursos, objetivos, simulado e desafio');
+  check(bj.app === 'estudos2' && bj.courses.length === 3 && bj.micros.length === 3 && bj.attempts.length === 2, 'backup exporta cursos, objetivos, simulado e desafio');
   await page.setInputFiles('input[data-change=import]', bk);
   await page.waitForSelector('.card.src');
   check((await idb(async (all) => (await all('courses')).length)) === 3, 'backup importado de volta');

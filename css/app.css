@@ -246,8 +246,8 @@ span.tile { display: inline-block; width: 16px; flex: none; }
 .sesshead span:last-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; text-align: right; }
 
 /* v3.1: mais fiel ao protótipo (sem barra no topo nas abas; curso na linha da data) */
-body:is([data-view=hoje], [data-view=mapa], [data-view=fontes], [data-view=simulados], [data-view=sessao], [data-view=sim]) #hdr { display: none; }
-body:is([data-view=hoje], [data-view=mapa], [data-view=fontes], [data-view=simulados], [data-view=sessao], [data-view=sim]) main { padding-top: calc(env(safe-area-inset-top) + 18px); }
+body:is([data-view=hoje], [data-view=mapa], [data-view=fontes], [data-view=simulados], [data-view=sessao], [data-view=sim], [data-view=tutor]) #hdr { display: none; }
+body:is([data-view=hoje], [data-view=mapa], [data-view=fontes], [data-view=simulados], [data-view=sessao], [data-view=sim], [data-view=tutor]) main { padding-top: calc(env(safe-area-inset-top) + 18px); }
 .dateline { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .dateline p { margin: 0; color: var(--muted); line-height: 1.5; }
 .dateline .gear { margin: -6px -8px 0 0; }
@@ -305,3 +305,20 @@ h1 { letter-spacing: -.02em; }
 .fixed { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .fixed ul { padding-left: 18px; }
 @media (prefers-color-scheme: dark) { .warnchip { color: #ffc2b3; } }
+
+/* Tutor */
+.chat { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.bub { max-width: 88%; padding: 10px 14px; border-radius: 18px; line-height: 1.5; }
+.bub p { margin: 0 0 8px; }
+.bub p:last-child { margin-bottom: 0; }
+.bub.tutor { align-self: flex-start; background: var(--card); border-bottom-left-radius: 6px; }
+.bub.me { align-self: flex-end; background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 6px; }
+.bub.typing { color: var(--muted); font-style: italic; }
+.vd { display: inline-block; font-size: .75rem; font-weight: 800; margin-bottom: 4px; }
+.v-correct { color: var(--ok); } .v-partial { color: #a07d1c; } .v-wrong { color: var(--coral); }
+.gapnote { font-size: .8rem; color: var(--accent); font-weight: 700; }
+.chatin textarea { margin-top: 0; }
+
+.tophead { flex-wrap: nowrap; }
+.tophead .back { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.link { font: inherit; background: none; border: 0; padding: 4px 0; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; flex: none; }
